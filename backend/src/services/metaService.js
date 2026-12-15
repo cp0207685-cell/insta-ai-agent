@@ -37,7 +37,11 @@ export function getOAuthUrl(state) {
   url.searchParams.set('redirect_uri', env.meta.oauthRedirectUri);
   url.searchParams.set('state', state);
   url.searchParams.set('response_type', 'code');
-  url.searchParams.set('scope', env.meta.requiredScopes.join(','));
+  if (env.meta.configId) {
+    url.searchParams.set('config_id', env.meta.configId);
+  } else {
+    url.searchParams.set('scope', env.meta.requiredScopes.join(','));
+  }
   return url.toString();
 }
 

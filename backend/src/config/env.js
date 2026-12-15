@@ -1,4 +1,4 @@
-﻿import dotenv from 'dotenv';
+import dotenv from 'dotenv';
 
 dotenv.config();
 
@@ -34,6 +34,7 @@ export const env = {
     verifyToken: process.env.META_VERIFY_TOKEN || 'change-this-verify-token',
     graphApiVersion: process.env.META_GRAPH_API_VERSION || 'v21.0',
     oauthRedirectUri: process.env.META_OAUTH_REDIRECT_URI || 'http://localhost:4000/api/meta/oauth/callback',
+    configId: process.env.META_CONFIG_ID || '998439636331583',
     requiredScopes: (process.env.META_REQUIRED_SCOPES || 'pages_show_list,business_management,instagram_basic,instagram_manage_messages,pages_read_engagement')
       .split(',')
       .map((s) => s.trim())
