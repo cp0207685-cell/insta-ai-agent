@@ -34,7 +34,7 @@ export const env = {
     verifyToken: process.env.META_VERIFY_TOKEN || 'change-this-verify-token',
     graphApiVersion: process.env.META_GRAPH_API_VERSION || 'v21.0',
     oauthRedirectUri: process.env.META_OAUTH_REDIRECT_URI || 'http://localhost:4000/api/meta/oauth/callback',
-    requiredScopes: (process.env.META_REQUIRED_SCOPES || 'instagram_basic,instagram_manage_messages,pages_manage_metadata,pages_read_engagement,business_management')
+    requiredScopes: (process.env.META_REQUIRED_SCOPES || 'instagram_basic,instagram_manage_messages')
       .split(',')
       .map((s) => s.trim())
       .filter(Boolean),
@@ -74,4 +74,5 @@ export function validateEnv() {
   }
   return { ok: missing.length === 0, missing };
 }
+
 
