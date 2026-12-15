@@ -24,7 +24,7 @@
 - New + -> PostgreSQL banao, uska Internal/External Database URL copy karo.
 - New + -> Web Service (Node) banao, same repo connect karo.
 - Build Command:
-  `cd frontend && npm install && npm run build && cd ../backend && npm install`
+  `cd frontend && npm install --include=dev && npm run build && cd ../backend && npm install --omit=dev`
 - Start Command:
   `cd backend && npm start`
 - Env vars set karo (Render dashboard):
@@ -58,3 +58,4 @@ git push -u origin main
 - Backend startup par DB migrations auto-run hote hain.
 - Frontend, backend se hi serve hota hai (same Render web service).
 - Free Render service idle hone par sleep ho sakti hai; pehli request slow ho sakti hai.
+
