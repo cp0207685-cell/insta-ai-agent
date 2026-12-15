@@ -176,6 +176,62 @@ router.get('/oauth/callback', asyncHandler(async (req, res) => {
   res.send('<html><body style="font-family:sans-serif;padding:40px;background:#0b1020;color:#e8ecf7"><h2>Instagram account connected.</h2><p>You can close this window and return to the dashboard.</p><script>setTimeout(()=>window.close(),1500)</script></body></html>');
 }));
 
+// Admin: manual connect (for system-user token / already-issued token)
+router.post('/manual-connect', requireAdmin, asyncHandler(async (req, res) => {
+  const { accessToken, igUserId } = req.body || {};
+  if (!accessToken || typeof accessToken !== 'string') return res.status(400).json({ error: 'accessToken is required' });
+
+  // Try to discover account: pages first, then assigned_instagram_accounts (system user tokens)
+  let page = null;
+  let ig = null;
+  try {
+    const pages = await getPages(accessToken);
+    page = (pages?.data || []).find((p) => p.instagram_business_account?.id) || null;
+    if (page?.instagram_business_account) ig = page.instagram_business_account;
+  } catch {}
+
+  if (!ig) {
+    try {
+      const r = await fetch(`https://graph.facebook.com/${env.meta.graphApiVersion}/me/assigned_instagram_accounts?fields=id,username,name&access_token=${encodeURIComponent(accessToken)}`);
+      const d = await r.json();
+      const found = (d?.data || []).find((x) => !igUserId || String(x.id) === String(igUserId)) || (d?.data || [])[0];
+      if (found?.id) ig = { id: found.id, username: found.username || null, name: found.name || null };
+    } catch {}
+  }
+
+  if (!ig?.id && igUserId) {
+    // last resort: use provided igUserId and fetch profile
+    ig = { id: String(igUserId) };
+  }
+  if (!ig?.id) return res.status(400).json({ error: 'No Instagram account found for this token. Ensure the token has access to an Instagram professional account.' });
+
+  let igProfile = { username: ig.username || null, name: ig.name || null, profile_picture_url: null };
+  try {
+    const prof = await getInstagramProfile(ig.id, accessToken);
+    igProfile = { username: prof.username || igProfile.username, name: prof.name || igProfile.name, profile_picture_url: prof.profile_picture_url || null };
+  } catch {}
+
+  // For system-user tokens, also try to resolve page id if possible
+  let pageId = page?.id || null;
+  const encrypted = encryptText(accessToken);
+  const existing = await query('SELECT id FROM instagram_accounts WHERE ig_user_id=$1', [String(ig.id)]);
+  if (existing.rows[0]) {
+    await query(
+      `UPDATE instagram_accounts SET page_id=COALESCE($2,page_id), username=$3, name=$4, access_token_encrypted=$5, is_active=TRUE, metadata=$6, updated_at=NOW() WHERE ig_user_id=$1`,
+      [String(ig.id), pageId, igProfile.username, igProfile.name, encrypted, JSON.stringify({ pageName: page?.name || null, profile: igProfile, connectedVia: 'manual_token' })]
+    );
+  } else {
+    await query(
+      `INSERT INTO instagram_accounts (ig_user_id, page_id, username, name, access_token_encrypted, is_active, connected_by_admin_id, metadata)
+       VALUES ($1,$2,$3,$4,$5,TRUE,$6,$7)`,
+      [String(ig.id), pageId, igProfile.username, igProfile.name, encrypted, req.admin.id, JSON.stringify({ pageName: page?.name || null, profile: igProfile, connectedVia: 'manual_token' })]
+    );
+  }
+
+  await logActivity('admin', req.admin.id, 'meta_account_connected_manual', 'instagram_account', String(ig.id), { username: igProfile.username, pageId });
+  res.json({ ok: true, account: { ig_user_id: String(ig.id), username: igProfile.username, name: igProfile.name, page_id: pageId } });
+}));
+
 // Admin: disconnect/deactivate
 router.post('/disconnect', requireAdmin, asyncHandler(async (req, res) => {
   await query('UPDATE instagram_accounts SET is_active=FALSE, updated_at=NOW() WHERE is_active=TRUE');
