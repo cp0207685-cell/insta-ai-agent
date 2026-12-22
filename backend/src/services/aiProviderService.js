@@ -10,10 +10,20 @@ export const PROVIDER_CATALOG = [
     name: 'Google Gemini',
     protocol: 'gemini',
     defaultBaseUrl: 'https://generativelanguage.googleapis.com/v1beta',
-    defaultModel: 'gemini-2.5-flash',
-    suggestedModels: ['gemini-2.5-flash', 'gemini-2.5-pro', 'gemini-2.0-flash', 'gemini-2.0-flash-lite'],
+    defaultModel: 'gemini-3.5-flash-lite',
+    suggestedModels: ['gemini-3.5-flash-lite', 'gemini-3.5-flash', 'gemini-2.5-flash-lite', 'gemini-2.5-flash', 'gemini-2.5-pro'],
     requiresBaseUrl: false,
     keyPlaceholder: 'AIzaSy...',
+  },
+  {
+    id: 'vertex_express',
+    name: 'Google Vertex Express',
+    protocol: 'gemini',
+    defaultBaseUrl: 'https://aiplatform.googleapis.com/v1/publishers/google',
+    defaultModel: 'gemini-2.5-flash',
+    suggestedModels: ['gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-3.5-flash-lite'],
+    requiresBaseUrl: false,
+    keyPlaceholder: 'AQ....',
   },
   {
     id: 'openai',
@@ -207,7 +217,8 @@ function detectEnvProvider() {
   if (!key) return null;
   const base = String(env.openai.baseURL || '').trim();
   let provider = 'openai';
-  if (base.includes('generativelanguage.googleapis.com') || key.startsWith('AIza')) provider = 'gemini';
+  if (key.startsWith('AQ.') || base.includes('aiplatform.googleapis.com')) provider = 'vertex_express';
+  else if (base.includes('generativelanguage.googleapis.com') || key.startsWith('AIza')) provider = 'gemini';
   else if (base.includes('groq.com') || key.startsWith('gsk_')) provider = 'groq';
   else if (base.includes('anthropic.com') || key.startsWith('sk-ant-')) provider = 'anthropic';
   else if (base.includes('openrouter.ai') || key.startsWith('sk-or-')) provider = 'openrouter';
@@ -220,6 +231,9 @@ function detectEnvProvider() {
   else if (base) provider = 'custom';
 
   const meta = getProviderMeta(provider);
+  const resolvedBase = provider === 'gemini'
+    ? meta.defaultBaseUrl
+    : (provider === 'vertex_express' ? meta.defaultBaseUrl : (base || meta.defaultBaseUrl));
   return {
     id: '__env_fallback__',
     source: 'env',
@@ -230,7 +244,7 @@ function detectEnvProvider() {
     apiKey: key,
     key_preview: maskApiKey(key),
     model: env.openai.model || meta.defaultModel,
-    base_url: base || meta.defaultBaseUrl,
+    base_url: resolvedBase,
     priority: 999999,
     is_enabled: true,
     ...envFallbackState,
@@ -437,7 +451,7 @@ export function classifyProviderError(err) {
   };
 }
 
-export async function recordProviderSuccess(candidate) {
+export async function recordProviderSuccess(candidate, resolvedModel = null) {
   if (!candidate) return;
   if (candidate.source === 'env') {
     envFallbackState.status = 'active';
@@ -449,10 +463,15 @@ export async function recordProviderSuccess(candidate) {
   }
   await query(
     `UPDATE ai_providers
-     SET status='active', cooldown_until=NULL, last_error=NULL, last_used_at=NOW(),
-         success_count = success_count + 1, updated_at=NOW()
+     SET status='active',
+         cooldown_until=NULL,
+         last_error=NULL,
+         last_used_at=NOW(),
+         model = COALESCE($2, model),
+         success_count = success_count + 1,
+         updated_at=NOW()
      WHERE id=$1`,
-    [candidate.id]
+    [candidate.id, resolvedModel && resolvedModel !== candidate.model ? resolvedModel : null]
   ).catch((e) => logger.warn('Failed recording provider success', { error: e.message }));
 }
 
@@ -498,21 +517,64 @@ function mergeConsecutiveMessages(messages) {
   return merged;
 }
 
-async function callGemini({ apiKey, baseUrl, model, system, messages, temperature, maxTokens }) {
-  const modelName = String(model || 'gemini-2.5-flash').replace(/^models\//, '');
-  const cleanBase = String(baseUrl || 'https://generativelanguage.googleapis.com/v1beta')
-    .replace(/\/openai\/?$/, '')
-    .replace(/\/$/, '');
-  const url = `${cleanBase}/models/${encodeURIComponent(modelName)}:generateContent?key=${encodeURIComponent(apiKey)}`;
-
-  const merged = mergeConsecutiveMessages(messages);
-  if (merged.length === 0) {
-    merged.push({ role: 'user', content: 'Hello' });
+function normalizeGeminiBaseUrl({ apiKey, baseUrl, provider }) {
+  const isVertex = provider === 'vertex_express' || String(apiKey || '').startsWith('AQ.') || String(baseUrl || '').includes('aiplatform.googleapis.com');
+  if (isVertex) {
+    return {
+      isVertex: true,
+      base: 'https://aiplatform.googleapis.com/v1/publishers/google',
+    };
   }
-  const contents = merged.map((m) => ({
-    role: m.role === 'assistant' ? 'model' : 'user',
-    parts: [{ text: m.content }],
-  }));
+  const raw = String(baseUrl || '').trim();
+  if (!raw || raw.includes('generativelanguage.googleapis.com')) {
+    return {
+      isVertex: false,
+      base: 'https://generativelanguage.googleapis.com/v1beta',
+    };
+  }
+  return {
+    isVertex: false,
+    base: raw.replace(/\/openai(?:\/v1)?\/?$/, '').replace(/\/$/, ''),
+  };
+}
+
+async function discoverGeminiModel(cleanBase, apiKey, excludeModel) {
+  try {
+    const res = await fetch(`${cleanBase}/models?key=${encodeURIComponent(apiKey)}`, {
+      signal: AbortSignal.timeout(10000),
+    });
+    if (!res.ok) return null;
+    const data = await res.json().catch(() => ({}));
+    const models = (data?.models || [])
+      .filter((m) => Array.isArray(m.supportedGenerationMethods) && m.supportedGenerationMethods.includes('generateContent'))
+      .map((m) => String(m.name || '').replace(/^models\//, ''))
+      .filter((name) => name && name !== excludeModel && /gemini/i.test(name) && !/embedding|imagen|veo|tts|audio|live|aqa/i.test(name));
+    if (!models.length) return null;
+    const preferredOrder = [
+      'gemini-3.5-flash-lite',
+      'gemini-3.5-flash',
+      'gemini-2.5-flash-lite',
+      'gemini-2.5-flash',
+      'gemini-2.0-flash',
+    ];
+    for (const p of preferredOrder) {
+      if (models.includes(p)) return p;
+    }
+    return models.find((m) => /flash-lite/i.test(m)) || models.find((m) => /flash/i.test(m)) || models[0];
+  } catch {
+    return null;
+  }
+}
+
+async function sendGeminiRequest({ cleanBase, isVertex, apiKey, modelName, system, contents, temperature, maxTokens }) {
+  const url = isVertex
+    ? `${cleanBase}/models/${encodeURIComponent(modelName)}:generateContent`
+    : `${cleanBase}/models/${encodeURIComponent(modelName)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+
+  const headers = {
+    'Content-Type': 'application/json',
+    ...(isVertex ? { 'x-goog-api-key': apiKey } : {}),
+  };
 
   const body = {
     ...(system ? { systemInstruction: { parts: [{ text: String(system) }] } } : {}),
@@ -525,13 +587,21 @@ async function callGemini({ apiKey, baseUrl, model, system, messages, temperatur
 
   const res = await fetch(url, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers,
     body: JSON.stringify(body),
     signal: AbortSignal.timeout(30000),
   });
-  const data = await res.json().catch(() => ({}));
+  const rawText = await res.text().catch(() => '');
+  let data = {};
+  try {
+    data = rawText ? JSON.parse(rawText) : {};
+  } catch {
+    data = {};
+  }
   if (!res.ok) {
-    const err = new Error(data?.error?.message || `Gemini API error (${res.status})`);
+    const fallbackMsg = rawText ? rawText.replace(/\s+/g, ' ').slice(0, 180) : '';
+    const msg = data?.error?.message || (fallbackMsg ? `Gemini API error (${res.status}): ${fallbackMsg}` : `Gemini API error (${res.status})`);
+    const err = new Error(msg);
     err.status = res.status;
     err.headers = res.headers;
     err.meta = data?.error || data;
@@ -540,6 +610,56 @@ async function callGemini({ apiKey, baseUrl, model, system, messages, temperatur
   const text = (data?.candidates?.[0]?.content?.parts || []).map((p) => p.text || '').join('').trim();
   if (!text) throw new Error('Gemini returned an empty response');
   return { text, model: modelName, usage: data?.usageMetadata || null };
+}
+
+async function callGemini({ provider, apiKey, baseUrl, model, system, messages, temperature, maxTokens }) {
+  let modelName = String(model || 'gemini-3.5-flash-lite').replace(/^models\//, '');
+  const { isVertex, base: cleanBase } = normalizeGeminiBaseUrl({ apiKey, baseUrl, provider });
+
+  const merged = mergeConsecutiveMessages(messages);
+  if (merged.length === 0) {
+    merged.push({ role: 'user', content: 'Hello' });
+  }
+  // Gemini 3+ models require the final turn to have role "user"
+  if (merged[merged.length - 1].role !== 'user') {
+    merged.push({ role: 'user', content: 'Please reply based on the conversation above.' });
+  }
+  const contents = merged.map((m) => ({
+    role: m.role === 'assistant' ? 'model' : 'user',
+    parts: [{ text: m.content }],
+  }));
+
+  try {
+    return await sendGeminiRequest({ cleanBase, isVertex, apiKey, modelName, system, contents, temperature, maxTokens });
+  } catch (err) {
+    const msg = String(err?.message || '');
+    const isModelMissing = err?.status === 404 || /no longer available|not found|not supported for generateContent/i.test(msg);
+    if (!isModelMissing) throw err;
+
+    // Auto-heal retired or unknown Gemini model by parsing recommended replacement or querying ListModels
+    const match = msg.match(/use\s+models\/([a-z0-9._-]+)/i);
+    let replacement = match?.[1] || null;
+    if ((!replacement || replacement === modelName) && !isVertex) {
+      replacement = await discoverGeminiModel(cleanBase, apiKey, modelName);
+    }
+    if (!replacement && isVertex && modelName !== 'gemini-2.5-flash') {
+      replacement = 'gemini-2.5-flash';
+    }
+    if (!replacement || replacement === modelName) throw err;
+
+    logger.warn('Auto-healing deprecated/missing Gemini model', { from: modelName, to: replacement });
+    const out = await sendGeminiRequest({
+      cleanBase,
+      isVertex,
+      apiKey,
+      modelName: replacement,
+      system,
+      contents,
+      temperature,
+      maxTokens,
+    });
+    return { ...out, model: replacement, autoHealedFrom: modelName };
+  }
 }
 
 async function callAnthropic({ apiKey, baseUrl, model, system, messages, temperature, maxTokens }) {
@@ -627,7 +747,7 @@ export async function invokeProviderCompletion(candidate, { system, messages, te
   const protocol = candidate.protocol || getProviderMeta(candidate.provider).protocol;
 
   if (protocol === 'gemini') {
-    return callGemini({ apiKey: candidate.apiKey, baseUrl: candidate.base_url, model, system, messages, temperature, maxTokens });
+    return callGemini({ provider: candidate.provider, apiKey: candidate.apiKey, baseUrl: candidate.base_url, model, system, messages, temperature, maxTokens });
   }
   if (protocol === 'anthropic') {
     return callAnthropic({ apiKey: candidate.apiKey, baseUrl: candidate.base_url, model, system, messages, temperature, maxTokens });
@@ -670,7 +790,7 @@ export async function testProviderById(id) {
       temperature: 0,
       maxTokens: 20,
     });
-    await recordProviderSuccess(candidate);
+    await recordProviderSuccess(candidate, out.model);
     const updated = sanitizeProviderRow((await query('SELECT * FROM ai_providers WHERE id=$1', [id])).rows[0]);
     return { ok: true, reply: out.text, model: out.model, latencyMs: Date.now() - startedAt, provider: updated };
   } catch (err) {

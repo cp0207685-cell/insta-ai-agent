@@ -107,7 +107,7 @@ export async function runAICompletionWithFailover({ system, messages, temperatur
         temperature,
         maxTokens,
       });
-      await onSuccess(candidate);
+      await onSuccess(candidate, out.model);
 
       if (attempts.length > 0) {
         const previous = attempts[attempts.length - 1];

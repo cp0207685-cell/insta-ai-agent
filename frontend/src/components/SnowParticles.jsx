@@ -9,34 +9,46 @@ export default function SnowParticles() {
     const ctx = canvas.getContext('2d');
     if (!ctx) return undefined;
 
+    // Pre-render one glowing snow sprite offscreen to avoid per-frame gradient allocations
+    const sprite = document.createElement('canvas');
+    sprite.width = 24;
+    sprite.height = 24;
+    const sctx = sprite.getContext('2d');
+    if (sctx) {
+      const grad = sctx.createRadialGradient(12, 12, 0, 12, 12, 12);
+      grad.addColorStop(0, 'rgba(255, 255, 255, 1)');
+      grad.addColorStop(0.45, 'rgba(226, 232, 240, 0.55)');
+      grad.addColorStop(1, 'rgba(255, 255, 255, 0)');
+      sctx.fillStyle = grad;
+      sctx.fillRect(0, 0, 24, 24);
+    }
+
     let width = window.innerWidth;
     let height = window.innerHeight;
     let dpr = Math.min(window.devicePixelRatio || 1, 2);
     let animId = 0;
-    let lastTime = performance.now();
+    let lastDraw = performance.now();
     let flakes = [];
 
     const createFlake = (randomY = false) => {
-      const layer = Math.random(); // 0..1 depth
-      const radius = layer < 0.55 ? 0.8 + Math.random() * 1.1 : layer < 0.88 ? 1.6 + Math.random() * 1.4 : 2.6 + Math.random() * 1.7;
-      const speedY = 18 + layer * 46 + Math.random() * 14;
-      const alpha = 0.2 + layer * 0.55;
+      const layer = Math.random();
+      const radius = layer < 0.55 ? 0.9 + Math.random() * 1.1 : layer < 0.88 ? 1.6 + Math.random() * 1.3 : 2.4 + Math.random() * 1.6;
       return {
         x: Math.random() * width,
         y: randomY ? Math.random() * height : -10 - Math.random() * 40,
         radius,
-        speedY,
-        driftAmp: 6 + layer * 16,
-        driftFreq: 0.4 + Math.random() * 0.9,
+        speedY: 18 + layer * 44 + Math.random() * 12,
+        driftAmp: 6 + layer * 14,
+        driftFreq: 0.4 + Math.random() * 0.8,
         phase: Math.random() * Math.PI * 2,
         wind: -4 + Math.random() * 10,
-        alpha,
-        glow: layer > 0.82,
+        alpha: 0.22 + layer * 0.55,
+        glow: layer > 0.78,
       };
     };
 
     const initFlakes = () => {
-      const targetCount = Math.min(145, Math.max(60, Math.floor((width * height) / 13500)));
+      const targetCount = Math.min(115, Math.max(50, Math.floor((width * height) / 15500)));
       flakes = Array.from({ length: targetCount }, () => createFlake(true));
     };
 
@@ -53,8 +65,13 @@ export default function SnowParticles() {
     };
 
     const tick = (now) => {
-      const dt = Math.min(0.05, (now - lastTime) / 1000);
-      lastTime = now;
+      animId = window.requestAnimationFrame(tick);
+      if (document.hidden) return;
+
+      const elapsed = now - lastDraw;
+      if (elapsed < 30) return; // Smooth ~33fps cap so UI interactions remain instant
+      lastDraw = now;
+      const dt = Math.min(0.06, elapsed / 1000);
 
       ctx.clearRect(0, 0, width, height);
 
@@ -71,43 +88,28 @@ export default function SnowParticles() {
         if (f.x > width + 12) f.x = -12;
         else if (f.x < -12) f.x = width + 12;
 
-        ctx.beginPath();
         if (f.glow) {
-          const grad = ctx.createRadialGradient(f.x, f.y, 0, f.x, f.y, f.radius * 2.2);
-          grad.addColorStop(0, `rgba(255, 255, 255, ${f.alpha})`);
-          grad.addColorStop(0.55, `rgba(226, 232, 240, ${f.alpha * 0.45})`);
-          grad.addColorStop(1, 'rgba(255, 255, 255, 0)');
-          ctx.fillStyle = grad;
-          ctx.arc(f.x, f.y, f.radius * 2.2, 0, Math.PI * 2);
+          const size = f.radius * 4.4;
+          ctx.globalAlpha = f.alpha;
+          ctx.drawImage(sprite, f.x - size / 2, f.y - size / 2, size, size);
         } else {
-          ctx.fillStyle = `rgba(255, 255, 255, ${f.alpha})`;
+          ctx.globalAlpha = f.alpha;
+          ctx.fillStyle = '#ffffff';
+          ctx.beginPath();
           ctx.arc(f.x, f.y, f.radius, 0, Math.PI * 2);
+          ctx.fill();
         }
-        ctx.fill();
       }
-
-      animId = window.requestAnimationFrame(tick);
-    };
-
-    const handleVisibility = () => {
-      if (document.hidden) {
-        window.cancelAnimationFrame(animId);
-        animId = 0;
-      } else {
-        lastTime = performance.now();
-        if (!animId) animId = window.requestAnimationFrame(tick);
-      }
+      ctx.globalAlpha = 1;
     };
 
     resize();
     animId = window.requestAnimationFrame(tick);
     window.addEventListener('resize', resize);
-    document.addEventListener('visibilitychange', handleVisibility);
 
     return () => {
       window.cancelAnimationFrame(animId);
       window.removeEventListener('resize', resize);
-      document.removeEventListener('visibilitychange', handleVisibility);
     };
   }, []);
 
@@ -116,7 +118,7 @@ export default function SnowParticles() {
       ref={canvasRef}
       aria-hidden="true"
       className="fixed inset-0 w-screen h-screen pointer-events-none"
-      style={{ zIndex: 50 }}
+      style={{ zIndex: 40 }}
     />
   );
 }

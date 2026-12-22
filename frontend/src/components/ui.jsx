@@ -20,7 +20,7 @@ export function StatCard({ label, value, sub, onClick }) {
     <Comp
       type={onClick ? 'button' : undefined}
       onClick={onClick}
-      className={`text-left w-full bg-[#09090d]/85 backdrop-blur-sm border border-white/10 rounded-2xl p-4 shadow-glow transition ${onClick ? 'hover:border-white/25 cursor-pointer' : ''}`}
+      className={`text-left w-full bg-[#09090d]/95 border border-white/10 rounded-2xl p-4 shadow-glow transition ${onClick ? 'hover:border-white/25 cursor-pointer' : ''}`}
     >
       <div className="text-zinc-400 text-xs uppercase tracking-wider">{label}</div>
       <div className="text-2xl font-semibold text-white mt-2">{value ?? '-'}</div>

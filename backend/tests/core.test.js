@@ -124,6 +124,80 @@ test('invokeProviderCompletion works across Gemini, Anthropic, and OpenAI-compat
   }
 });
 
+test('Gemini auto-heals deprecated 404 model and ensures final turn is user', async () => {
+  const seen = [];
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init) => {
+    const body = JSON.parse(init.body);
+    seen.push({ url: String(url), headers: init.headers, lastRole: body.contents[body.contents.length - 1].role });
+    if (String(url).includes('gemini-2.5-flash:generateContent')) {
+      return new Response(JSON.stringify({
+        error: {
+          code: 404,
+          message: 'This model models/gemini-2.5-flash is no longer available to new users. Please update your code to use models/gemini-3.5-flash-lite for the latest features.',
+        },
+      }), { status: 404, headers: { 'Content-Type': 'application/json' } });
+    }
+    return new Response(JSON.stringify({
+      candidates: [{ content: { parts: [{ text: 'Healed 3.5 Reply' }] } }],
+    }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+  };
+
+  try {
+    const out = await invokeProviderCompletion(
+      {
+        provider: 'gemini',
+        protocol: 'gemini',
+        apiKey: 'AIzaTestKey',
+        base_url: 'https://generativelanguage.googleapis.com/v1beta/openai/v1',
+        model: 'gemini-2.5-flash',
+      },
+      {
+        system: 'Sys',
+        messages: [{ role: 'user', content: 'Hi' }, { role: 'assistant', content: 'Hello' }],
+      }
+    );
+    assert.equal(out.text, 'Healed 3.5 Reply');
+    assert.equal(out.model, 'gemini-3.5-flash-lite');
+    assert.equal(out.autoHealedFrom, 'gemini-2.5-flash');
+    assert.equal(seen.length, 2);
+    assert.equal(seen[0].lastRole, 'user');
+    assert.ok(seen[0].url.startsWith('https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent'));
+    assert.ok(seen[1].url.startsWith('https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent'));
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});
+
+test('Vertex Express AQ. key routes to aiplatform express endpoint with x-goog-api-key header', async () => {
+  let captured = null;
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init) => {
+    captured = { url: String(url), headers: init.headers };
+    return new Response(JSON.stringify({
+      candidates: [{ content: { parts: [{ text: 'Vertex Express OK' }] } }],
+    }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+  };
+
+  try {
+    const out = await invokeProviderCompletion(
+      {
+        provider: 'gemini',
+        protocol: 'gemini',
+        apiKey: 'AQ.TestVertexKey',
+        base_url: 'https://generativelanguage.googleapis.com/v1beta/openai/',
+        model: 'gemini-2.5-flash',
+      },
+      { system: 'Sys', messages: [{ role: 'user', content: 'Hi' }] }
+    );
+    assert.equal(out.text, 'Vertex Express OK');
+    assert.equal(captured.url, 'https://aiplatform.googleapis.com/v1/publishers/google/models/gemini-2.5-flash:generateContent');
+    assert.equal(captured.headers['x-goog-api-key'], 'AQ.TestVertexKey');
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});
+
 test('runAICompletionWithFailover automatically switches provider when primary hits rate limit', async () => {
   const events = [];
   const failures = [];

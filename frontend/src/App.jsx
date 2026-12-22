@@ -86,7 +86,7 @@ export default function App() {
         />
       ) : (
         <div className="relative z-10 min-h-screen flex">
-          <aside className="w-72 bg-[#040406]/90 backdrop-blur-md border-r border-white/10 p-4 hidden lg:flex flex-col">
+          <aside className="w-72 bg-[#040406]/95 border-r border-white/10 p-4 hidden lg:flex flex-col">
             <div className="px-2 py-3 mb-4">
               <div className="text-[11px] uppercase tracking-[0.28em] text-violet-300/90">AIVA Control Center</div>
               <div className="text-lg font-semibold text-white mt-2">Instagram AI Agent</div>
@@ -124,7 +124,7 @@ export default function App() {
           </aside>
 
           <main className="flex-1 min-w-0">
-            <header className="sticky top-0 z-20 backdrop-blur-md bg-black/75 border-b border-white/10 px-4 md:px-6 py-4 flex items-center justify-between gap-4">
+            <header className="sticky top-0 z-20 bg-black/95 border-b border-white/10 px-4 md:px-6 py-4 flex items-center justify-between gap-4">
               <div>
                 <div className="lg:hidden text-xs uppercase tracking-[0.2em] text-violet-300 mb-1">AIVA Control Center</div>
                 <h1 className="text-lg md:text-2xl font-semibold text-white">{NAV.find((n) => n[0] === page)?.[1]}</h1>
@@ -204,7 +204,7 @@ function Login({ onLogin }) {
 
   return (
     <div className="relative z-10 min-h-screen flex items-center justify-center p-6 bg-[radial-gradient(circle_at_top,rgba(139,92,246,0.16),transparent_48%),#000000]">
-      <div className="w-full max-w-md bg-[#09090d]/90 backdrop-blur-md border border-white/15 rounded-3xl p-8 shadow-glow">
+      <div className="w-full max-w-md bg-[#09090d]/95 border border-white/15 rounded-3xl p-8 shadow-glow">
         <div className="text-[11px] uppercase tracking-[0.28em] text-violet-300">AIVA Control Center</div>
         <h1 className="text-2xl font-semibold text-white mt-3">Admin Sign In</h1>
         <p className="text-zinc-400 text-sm mt-2">
@@ -331,7 +331,7 @@ function Overview({ setNotice, setError, navigate }) {
       </div>
 
       <div className="grid lg:grid-cols-3 gap-4">
-        <div className="bg-[#09090d]/85 backdrop-blur-sm border border-white/10 rounded-2xl p-5">
+        <div className="bg-[#09090d]/95 border border-white/10 rounded-2xl p-5">
           <div className="flex items-center justify-between gap-2">
             <h3 className="font-semibold text-white">Global AI Controls</h3>
             {settings && (
@@ -350,7 +350,7 @@ function Overview({ setNotice, setError, navigate }) {
           </div>
         </div>
 
-        <div className="bg-[#09090d]/85 backdrop-blur-sm border border-white/10 rounded-2xl p-5 flex flex-col justify-between">
+        <div className="bg-[#09090d]/95 border border-white/10 rounded-2xl p-5 flex flex-col justify-between">
           <div>
             <div className="flex items-center justify-between gap-2">
               <h3 className="font-semibold text-white">AI Provider Failover</h3>
@@ -372,7 +372,7 @@ function Overview({ setNotice, setError, navigate }) {
           </button>
         </div>
 
-        <div className="bg-[#09090d]/85 backdrop-blur-sm border border-white/10 rounded-2xl p-5">
+        <div className="bg-[#09090d]/95 border border-white/10 rounded-2xl p-5">
           <h3 className="font-semibold text-white">Queue & Engine</h3>
           <div className="mt-3 space-y-2 text-sm">
             <div className="flex justify-between"><span className="text-zinc-400">Queue pending</span><span>{data?.jobs?.pending ?? '-'}</span></div>
@@ -384,7 +384,7 @@ function Overview({ setNotice, setError, navigate }) {
         </div>
       </div>
 
-      <div className="bg-[#09090d]/85 backdrop-blur-sm border border-white/10 rounded-2xl p-5">
+      <div className="bg-[#09090d]/95 border border-white/10 rounded-2xl p-5">
         <h3 className="font-semibold text-white mb-3">Recent Activity</h3>
         <div className="space-y-2 max-h-80 overflow-auto">
           {(data?.recentActivity || []).map((a) => (
@@ -648,7 +648,7 @@ function ChatsPage({ setNotice, setError, initialFilter = 'all' }) {
       }
     >
       <div className="grid xl:grid-cols-[360px_1fr] gap-4 h-[calc(100vh-195px)] min-h-[540px]">
-        <div className="bg-[#09090d]/85 backdrop-blur-sm border border-white/10 rounded-2xl overflow-hidden flex flex-col min-h-0">
+        <div className="bg-[#09090d]/95 border border-white/10 rounded-2xl overflow-hidden flex flex-col min-h-0">
           <div className="p-3 border-b border-white/10 space-y-2.5">
             <input
               value={search}
@@ -704,7 +704,7 @@ function ChatsPage({ setNotice, setError, initialFilter = 'all' }) {
           </div>
         </div>
 
-        <div className="bg-[#09090d]/85 backdrop-blur-sm border border-white/10 rounded-2xl overflow-hidden flex flex-col min-w-0 min-h-0">
+        <div className="bg-[#09090d]/95 border border-white/10 rounded-2xl overflow-hidden flex flex-col min-w-0 min-h-0">
           {!conversation ? (
             <div className="flex-1 flex items-center justify-center text-zinc-500 text-sm">
               Select a conversation from the left panel
@@ -908,7 +908,7 @@ function AIConfigPage({ setNotice, setError }) {
       }
     >
       <div className="grid lg:grid-cols-2 gap-4">
-        <div className="bg-[#09090d]/85 backdrop-blur-sm border border-white/10 rounded-2xl p-5 space-y-4">
+        <div className="bg-[#09090d]/95 border border-white/10 rounded-2xl p-5 space-y-4">
           <h3 className="font-semibold text-white">Behavior & Controls</h3>
           <label className="flex items-center justify-between gap-4 text-sm"><span>Global AI Enabled</span><input type="checkbox" checked={!!settings.global_ai_enabled} onChange={(e) => setSettings({ ...settings, global_ai_enabled: e.target.checked })} /></label>
           <label className="flex items-center justify-between gap-4 text-sm"><span>Emergency Stop</span><input type="checkbox" checked={!!settings.emergency_stop} onChange={(e) => setSettings({ ...settings, emergency_stop: e.target.checked })} /></label>
@@ -944,7 +944,7 @@ function AIConfigPage({ setNotice, setError }) {
           </div>
         </div>
 
-        <div className="bg-[#09090d]/85 backdrop-blur-sm border border-white/10 rounded-2xl p-5 space-y-4">
+        <div className="bg-[#09090d]/95 border border-white/10 rounded-2xl p-5 space-y-4">
           <div className="flex items-center justify-between gap-2">
             <h3 className="font-semibold text-white">AI Personality</h3>
             <button
@@ -1040,7 +1040,7 @@ function PriorityUsers({ setNotice, setError }) {
   return (
     <Section title="Priority / VIP Users">
       <div className="grid xl:grid-cols-[420px_1fr] gap-4">
-        <form onSubmit={save} className="bg-[#09090d]/85 backdrop-blur-sm border border-white/10 rounded-2xl p-5 space-y-3">
+        <form onSubmit={save} className="bg-[#09090d]/95 border border-white/10 rounded-2xl p-5 space-y-3">
           <h3 className="font-semibold text-white">Add / Update Priority User</h3>
           <input placeholder="Instagram sender ID (PSID/IGSID)" value={form.ig_sender_id} onChange={(e) => setForm({ ...form, ig_sender_id: e.target.value })} className="w-full bg-black border border-white/15 rounded-xl px-3 py-2 text-sm text-white placeholder:text-zinc-600" />
           <input placeholder="Username (optional)" value={form.username} onChange={(e) => setForm({ ...form, username: e.target.value })} className="w-full bg-black border border-white/15 rounded-xl px-3 py-2 text-sm text-white placeholder:text-zinc-600" />
@@ -1054,7 +1054,7 @@ function PriorityUsers({ setNotice, setError }) {
           <button className="px-4 py-2 rounded-xl bg-white text-black hover:bg-zinc-200 text-sm font-semibold">Save Priority User</button>
         </form>
 
-        <div className="bg-[#09090d]/85 backdrop-blur-sm border border-white/10 rounded-2xl p-5 overflow-auto">
+        <div className="bg-[#09090d]/95 border border-white/10 rounded-2xl p-5 overflow-auto">
           <h3 className="font-semibold text-white mb-3">Priority Users</h3>
           <div className="space-y-3">
             {priorityUsers.map((p) => (
@@ -1180,7 +1180,7 @@ function ConnectionsPage({ setNotice, setError }) {
       right={<button onClick={load} className="px-3 py-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-sm">Refresh</button>}
     >
       <div className="grid md:grid-cols-2 gap-4">
-        <div className="bg-[#09090d]/85 backdrop-blur-sm border border-white/10 rounded-2xl p-5 space-y-3">
+        <div className="bg-[#09090d]/95 border border-white/10 rounded-2xl p-5 space-y-3">
           <h3 className="font-semibold text-white">Meta OAuth & Webhook Readiness</h3>
           <div className="text-sm flex justify-between"><span className="text-zinc-400">Meta Env Configured</span><Badge tone={status?.configured ? 'green' : 'yellow'}>{status?.configured ? 'Ready' : 'Partial / Missing Env'}</Badge></div>
           <div className="text-sm flex justify-between"><span className="text-zinc-400">META_APP_ID</span><span>{status?.hasAppId ? status.appId : 'Missing'}</span></div>
@@ -1212,7 +1212,7 @@ function ConnectionsPage({ setNotice, setError }) {
         </div>
 
         <div className="space-y-4">
-          <div className="bg-[#09090d]/85 backdrop-blur-sm border border-white/10 rounded-2xl p-5 space-y-3">
+          <div className="bg-[#09090d]/95 border border-white/10 rounded-2xl p-5 space-y-3">
             <h3 className="font-semibold text-white">Connected Instagram Account</h3>
             {status?.connectedAccount ? (
               <div className="space-y-2 text-sm">
@@ -1227,7 +1227,7 @@ function ConnectionsPage({ setNotice, setError }) {
             )}
           </div>
 
-          <form onSubmit={connectManual} className="bg-[#09090d]/85 backdrop-blur-sm border border-white/10 rounded-2xl p-5 space-y-3">
+          <form onSubmit={connectManual} className="bg-[#09090d]/95 border border-white/10 rounded-2xl p-5 space-y-3">
             <h3 className="font-semibold text-white">Manual Token Connect (Saved in Backend)</h3>
             <p className="text-xs text-zinc-400">Supports Meta Page / System User tokens and Instagram Login tokens (<code>IGAA...</code>).</p>
             <input
@@ -1278,7 +1278,7 @@ function WebhooksPage({ setError }) {
 
   return (
     <Section title="Webhook Events" subtitle="Inspect incoming Meta Instagram webhook payloads, signature checks, and processing errors." right={<button onClick={load} className="px-3 py-2 rounded-xl bg-white/5 border border-white/10 text-sm">Refresh</button>}>
-      <div className="bg-[#09090d]/85 backdrop-blur-sm border border-white/10 rounded-2xl p-5 overflow-auto">
+      <div className="bg-[#09090d]/95 border border-white/10 rounded-2xl p-5 overflow-auto">
         <table className="w-full text-sm">
           <thead className="text-zinc-400 text-left">
             <tr><th className="py-2 pr-3">Time</th><th className="py-2 pr-3">Type</th><th className="py-2 pr-3">Signature</th><th className="py-2 pr-3">Status</th><th className="py-2 pr-3">Error / Key</th><th className="py-2">Inspect</th></tr>
@@ -1321,7 +1321,7 @@ function LogsPage() {
   useEffect(() => { load(); }, []);
   return (
     <Section title="Activity Logs" right={<button onClick={load} className="px-3 py-2 rounded-xl bg-white/5 border border-white/10 text-sm">Refresh</button>}>
-      <div className="bg-[#09090d]/85 backdrop-blur-sm border border-white/10 rounded-2xl p-5 overflow-auto">
+      <div className="bg-[#09090d]/95 border border-white/10 rounded-2xl p-5 overflow-auto">
         <table className="w-full text-sm">
           <thead className="text-zinc-400 text-left"><tr><th className="py-2 pr-3">Time</th><th className="py-2 pr-3">Actor</th><th className="py-2 pr-3">Action</th><th className="py-2 pr-3">Entity</th><th className="py-2">Details</th></tr></thead>
           <tbody>
@@ -1379,7 +1379,7 @@ function AdminSettings({ admin, setNotice, setError }) {
   return (
     <Section title="Admin Settings">
       <div className="grid md:grid-cols-2 gap-4">
-        <div className="bg-[#09090d]/85 backdrop-blur-sm border border-white/10 rounded-2xl p-5 space-y-3">
+        <div className="bg-[#09090d]/95 border border-white/10 rounded-2xl p-5 space-y-3">
           <h3 className="font-semibold text-white">Account Profile</h3>
           <div className="text-sm flex justify-between"><span className="text-zinc-400">Name</span><span>{admin.name}</span></div>
           <div className="text-sm flex justify-between"><span className="text-zinc-400">Email</span><span>{admin.email}</span></div>
@@ -1394,7 +1394,7 @@ function AdminSettings({ admin, setNotice, setError }) {
           </div>
         </div>
 
-        <form onSubmit={changePassword} className="bg-[#09090d]/85 backdrop-blur-sm border border-white/10 rounded-2xl p-5 space-y-3">
+        <form onSubmit={changePassword} className="bg-[#09090d]/95 border border-white/10 rounded-2xl p-5 space-y-3">
           <h3 className="font-semibold text-white">Change Admin Password</h3>
           <input
             type="password"

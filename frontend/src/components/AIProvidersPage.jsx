@@ -3,7 +3,7 @@ import { api } from '../services/api';
 import { socket } from '../services/socket';
 import { Badge, Section, formatTime } from './ui';
 
-const QUICK_PROVIDERS = ['gemini', 'openai', 'groq', 'anthropic', 'openrouter', 'deepseek', 'mistral', 'xai'];
+const QUICK_PROVIDERS = ['gemini', 'vertex_express', 'openai', 'groq', 'anthropic', 'openrouter', 'deepseek', 'mistral'];
 
 function statusTone(status) {
   if (status === 'active') return 'green';
@@ -23,7 +23,7 @@ export default function AIProvidersPage({ setNotice, setError }) {
     provider: 'gemini',
     label: '',
     apiKey: '',
-    model: 'gemini-2.5-flash',
+    model: 'gemini-3.5-flash-lite',
     baseUrl: '',
     priority: 10,
     autoTest: true,
@@ -267,7 +267,7 @@ export default function AIProvidersPage({ setNotice, setError }) {
       }
     >
       {/* Status Banner */}
-      <div className="bg-[#09090d]/85 backdrop-blur-sm border border-white/10 rounded-2xl p-4 grid grid-cols-2 md:grid-cols-4 gap-4">
+      <div className="bg-[#09090d]/95 border border-white/10 rounded-2xl p-4 grid grid-cols-2 md:grid-cols-4 gap-4">
         <div>
           <div className="text-xs text-zinc-400">Saved Vault Keys</div>
           <div className="text-xl font-semibold text-white mt-1">{providers.length}</div>
@@ -288,7 +288,7 @@ export default function AIProvidersPage({ setNotice, setError }) {
 
       <div className="grid xl:grid-cols-[440px_1fr] gap-4 items-start">
         {/* Add Provider Key Form */}
-        <form onSubmit={handleAddKey} className="bg-[#09090d]/85 backdrop-blur-sm border border-white/10 rounded-2xl p-5 space-y-4">
+        <form onSubmit={handleAddKey} className="bg-[#09090d]/95 border border-white/10 rounded-2xl p-5 space-y-4">
           <div className="flex items-center justify-between">
             <h3 className="font-semibold text-white">Add AI Provider Key</h3>
             <Badge tone="purple">Backend Vault</Badge>
@@ -429,7 +429,7 @@ export default function AIProvidersPage({ setNotice, setError }) {
 
         {/* Right Column: Failover List + Live Test Playground */}
         <div className="space-y-4">
-          <div className="bg-[#09090d]/85 backdrop-blur-sm border border-white/10 rounded-2xl p-5 space-y-3">
+          <div className="bg-[#09090d]/95 border border-white/10 rounded-2xl p-5 space-y-3">
             <div className="flex items-center justify-between gap-2 flex-wrap">
               <div>
                 <h3 className="font-semibold text-white">Failover Queue Order</h3>
@@ -594,7 +594,7 @@ export default function AIProvidersPage({ setNotice, setError }) {
           </div>
 
           {/* Live AI & Auto-Failover Playground */}
-          <form onSubmit={runPlayground} className="bg-[#09090d]/85 backdrop-blur-sm border border-white/10 rounded-2xl p-5 space-y-3">
+          <form onSubmit={runPlayground} className="bg-[#09090d]/95 border border-white/10 rounded-2xl p-5 space-y-3">
             <div className="flex items-center justify-between">
               <div>
                 <h3 className="font-semibold text-white">Live AI & Failover Test</h3>
