@@ -2,7 +2,7 @@ import { query } from '../config/db.js';
 import { logger } from '../utils/logger.js';
 import { emit } from './realtime.js';
 import { getAISettings } from './settingsService.js';
-import { parseWebhookPayload, sendInstagramMessage, sendSenderAction, isWithinMessagingWindow, getInstagramProfile } from './metaService.js';
+import { parseWebhookPayload, sendInstagramMessage, sendSenderAction, isWithinMessagingWindow, getInstagramProfile, fetchConversationMessages } from './metaService.js';
 import { getActiveInstagramAccount, upsertInstagramUser, getOrCreateConversation, getConversationById, markManualActivity, getModeRow } from './conversationService.js';
 import { enqueueJob, scheduleAutoResume } from './queueService.js';
 import { generateAIReply, generateReplyFromAdminDraft, extractAndStoreSimpleMemory } from './aiService.js';
@@ -418,4 +418,164 @@ export async function processAutoResumeJob(payload) {
 
 export async function markConversationRead(conversationId) {
   await query(`UPDATE conversations SET unread_count=0, updated_at=NOW() WHERE id=$1`, [conversationId]);
+}
+
+export async function syncInstagramInbox({ autoEnqueue = true, maxAgeMinutes = 180 } = {}) {
+  const account = await getActiveInstagramAccount();
+  if (!account || !account.access_token_encrypted) {
+    return { ok: false, skipped: true, reason: 'no_connected_instagram_account' };
+  }
+  const accessToken = decryptText(account.access_token_encrypted);
+  if (!accessToken) {
+    return { ok: false, skipped: true, reason: 'missing_access_token' };
+  }
+  const apiHost = account.metadata?.apiHost || 'graph.facebook.com';
+  let data;
+  try {
+    data = await fetchConversationMessages({
+      igUserId: account.ig_user_id,
+      accessToken,
+      apiHost,
+      platform: 'instagram',
+    });
+  } catch (err) {
+    // Fallback to /me/conversations if /{ig_user_id}/conversations fails
+    if (apiHost === 'graph.facebook.com' && account.page_id) {
+      data = await fetchConversationMessages({
+        igUserId: account.page_id,
+        accessToken,
+        apiHost,
+        platform: 'instagram',
+      });
+    } else {
+      throw err;
+    }
+  }
+
+  const threads = data?.data || [];
+  let newInbound = 0;
+  let enqueued = 0;
+  const nowMs = Date.now();
+  const maxAgeMs = maxAgeMinutes * 60 * 1000;
+
+  const isUs = (id) => {
+    const s = String(id || '');
+    return Boolean(s && (s === String(account.ig_user_id) || (account.page_id && s === String(account.page_id))));
+  };
+
+  for (const thread of threads) {
+    const participants = thread?.participants?.data || [];
+    const other = participants.find((p) => !isUs(p.id));
+    const rawMsgs = (thread?.messages?.data || []).slice().reverse(); // oldest -> newest
+    if (!rawMsgs.length) continue;
+
+    // Resolve sender from participants or inbound message 'from'
+    const firstInbound = rawMsgs.find((m) => m?.from?.id && !isUs(m.from.id));
+    const senderId = other?.id ? String(other.id) : (firstInbound?.from?.id ? String(firstInbound.from.id) : null);
+    if (!senderId) continue;
+
+    const senderUsername = other?.username || firstInbound?.from?.username || null;
+    const senderName = other?.name || firstInbound?.from?.name || null;
+
+    const igUser = await upsertInstagramUser({
+      igSenderId: senderId,
+      username: senderUsername,
+      name: senderName,
+    });
+
+    const latestMsg = rawMsgs[rawMsgs.length - 1];
+    const latestInbound = [...rawMsgs].reverse().find((m) => m?.from?.id && !isUs(m.from.id));
+    const latestInboundAt = latestInbound?.created_time ? new Date(latestInbound.created_time) : null;
+    const windowExpiresAt = latestInboundAt ? new Date(latestInboundAt.getTime() + 24 * 60 * 60 * 1000) : null;
+
+    const conversation = await getOrCreateConversation({
+      instagramAccountId: account.id,
+      instagramUserId: igUser.id,
+      windowExpiresAt,
+    });
+
+    let newestInsertedInbound = null;
+
+    for (const m of rawMsgs) {
+      const mid = m?.id ? String(m.id) : null;
+      const text = m?.message ? String(m.message) : null;
+      if (!mid || !text) continue;
+
+      const existing = await query('SELECT id FROM messages WHERE ig_message_id=$1', [mid]);
+      if (existing.rows[0]) continue;
+
+      const isFromUs = isUs(m?.from?.id);
+      const createdAt = m?.created_time ? new Date(m.created_time) : new Date();
+
+      const inserted = await query(
+        `INSERT INTO messages (conversation_id, direction, sender_type, ig_message_id, message_type, content_text, raw_payload, status, sent_at, created_at)
+         VALUES ($1,$2,$3,$4,'text',$5,$6,$7,$8,$9)
+         ON CONFLICT (ig_message_id) WHERE ig_message_id IS NOT NULL DO NOTHING
+         RETURNING *`,
+        [
+          conversation.id,
+          isFromUs ? 'outbound' : 'inbound',
+          isFromUs ? 'admin' : 'user',
+          mid,
+          text,
+          JSON.stringify({ source: 'graph_sync', threadId: thread.id, raw: m }),
+          isFromUs ? 'sent' : 'received',
+          isFromUs ? createdAt : null,
+          createdAt,
+        ]
+      );
+
+      if (inserted.rows[0]) {
+        if (!isFromUs) {
+          newInbound += 1;
+          newestInsertedInbound = inserted.rows[0];
+          emit('message:new', { conversationId: conversation.id, message: inserted.rows[0] });
+        }
+      }
+    }
+
+    if (newestInsertedInbound) {
+      await query(
+        `UPDATE conversations
+         SET last_message_at=GREATEST(COALESCE(last_message_at, $2), $2),
+             last_inbound_at=GREATEST(COALESCE(last_inbound_at, $2), $2),
+             window_expires_at=GREATEST(COALESCE(window_expires_at, $3), $3),
+             unread_count=unread_count+1,
+             last_message_preview=$4,
+             last_message_direction='inbound',
+             status='open',
+             updated_at=NOW(),
+             last_error=NULL
+         WHERE id=$1`,
+        [
+          conversation.id,
+          new Date(newestInsertedInbound.created_at),
+          new Date(new Date(newestInsertedInbound.created_at).getTime() + 24 * 60 * 60 * 1000),
+          String(newestInsertedInbound.content_text || '').slice(0, 200),
+        ]
+      );
+      emit('conversation:updated', { conversationId: conversation.id });
+    }
+
+    // Check if the latest message in this thread is an unanswered recent inbound DM
+    const isLatestInbound = latestMsg && !isUs(latestMsg?.from?.id);
+    if (autoEnqueue && isLatestInbound && latestMsg?.id && latestMsg?.message) {
+      const msgTimeMs = latestMsg.created_time ? new Date(latestMsg.created_time).getTime() : 0;
+      if (msgTimeMs > 0 && nowMs - msgTimeMs <= maxAgeMs) {
+        const dbMsg = (await query(`SELECT id, status FROM messages WHERE ig_message_id=$1`, [String(latestMsg.id)])).rows[0];
+        if (dbMsg && dbMsg.status === 'received') {
+          const job = await enqueueJob({
+            jobType: 'process_inbound_message',
+            conversationId: conversation.id,
+            payload: { conversationId: conversation.id, inboundMessageId: dbMsg.id },
+            dedupeKey: `inbound:${latestMsg.id}`,
+            maxAttempts: 5,
+          });
+          if (job) enqueued += 1;
+        }
+      }
+    }
+  }
+
+  return { ok: true, threadsChecked: threads.length, newInbound, enqueued };
 }

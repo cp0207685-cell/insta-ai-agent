@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { asyncHandler } from '../utils/asyncHandler.js';
 import { env } from '../config/env.js';
 import { verifyMetaSignature, encryptText, decryptText, randomToken } from '../utils/crypto.js';
-import { storeWebhookEvent, enqueueWebhookProcessing, logActivity } from '../services/inboxService.js';
+import { storeWebhookEvent, enqueueWebhookProcessing, logActivity, syncInstagramInbox } from '../services/inboxService.js';
 import {
   getOAuthUrl,
   exchangeCodeForToken,
@@ -390,6 +390,13 @@ router.post('/verify-connection', requireAdmin, asyncHandler(async (req, res) =>
     subscribedNow,
     subscriptionError,
   });
+}));
+
+// Admin: sync Instagram DMs via Graph API now
+router.post('/sync-inbox', requireAdmin, asyncHandler(async (req, res) => {
+  const result = await syncInstagramInbox({ autoEnqueue: true, maxAgeMinutes: 1440 });
+  await logActivity('admin', req.admin.id, 'meta_inbox_synced', 'instagram_account', null, result);
+  res.json(result);
 }));
 
 // Admin: disconnect/deactivate

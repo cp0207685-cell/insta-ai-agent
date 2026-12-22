@@ -1,10 +1,12 @@
 import { env } from '../config/env.js';
 import { logger } from '../utils/logger.js';
 import { claimNextJobs, completeJob, failJob } from '../services/queueService.js';
-import { processWebhookEventJob, processInboundMessageJob, processAutoResumeJob } from '../services/inboxService.js';
+import { processWebhookEventJob, processInboundMessageJob, processAutoResumeJob, syncInstagramInbox } from '../services/inboxService.js';
 
 let running = false;
 let timer = null;
+let lastSyncAt = 0;
+const SYNC_INTERVAL_MS = Number.parseInt(process.env.IG_SYNC_INTERVAL_MS || '20000', 10);
 
 async function dispatch(job) {
   switch (job.job_type) {
@@ -20,6 +22,17 @@ async function dispatch(job) {
 }
 
 export async function tickOnce() {
+  if (Date.now() - lastSyncAt >= SYNC_INTERVAL_MS) {
+    lastSyncAt = Date.now();
+    try {
+      const syncRes = await syncInstagramInbox({ autoEnqueue: true });
+      if (syncRes?.newInbound > 0 || syncRes?.enqueued > 0) {
+        logger.info('Instagram inbox sync found new messages', syncRes);
+      }
+    } catch (err) {
+      logger.warn('Instagram inbox sync failed (non-fatal)', { error: err.message });
+    }
+  }
   const jobs = await claimNextJobs(env.worker.workerId, 5);
   for (const job of jobs) {
     try {

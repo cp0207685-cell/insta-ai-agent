@@ -629,6 +629,18 @@ function ChatsPage({ setNotice, setError, initialFilter = 'all' }) {
     }
   };
 
+  const syncInboxNow = async () => {
+    setError('');
+    try {
+      const res = await api('/api/meta/sync-inbox', { method: 'POST' });
+      setNotice(`Synced ${res.threadsChecked ?? 0} thread(s), ${res.newInbound ?? 0} new DM(s), ${res.enqueued ?? 0} AI reply queued`);
+      loadConversations();
+      if (selectedId) loadConversation(selectedId, { markRead: false });
+    } catch (e) {
+      setError(`Instagram sync failed: ${e.message}`);
+    }
+  };
+
   const modeTone = (m) => (m === 'AI_ACTIVE' ? 'green' : m === 'MANUAL_MODE' ? 'yellow' : m === 'PAUSED' ? 'blue' : 'red');
 
   return (
@@ -636,15 +648,23 @@ function ChatsPage({ setNotice, setError, initialFilter = 'all' }) {
       title="Live Instagram Chats"
       subtitle="Monitor live DM threads, switch between AI auto-replies and manual takeover, or draft instructions for AI."
       right={
-        <button
-          onClick={() => {
-            loadConversations();
-            if (selectedId) loadConversation(selectedId);
-          }}
-          className="px-3 py-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-sm"
-        >
-          Refresh
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            onClick={syncInboxNow}
+            className="px-3 py-2 rounded-xl bg-violet-600/20 hover:bg-violet-600/30 border border-violet-500/30 text-violet-200 text-sm"
+          >
+            Sync IG DMs Now
+          </button>
+          <button
+            onClick={() => {
+              loadConversations();
+              if (selectedId) loadConversation(selectedId);
+            }}
+            className="px-3 py-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-sm"
+          >
+            Refresh
+          </button>
+        </div>
       }
     >
       <div className="grid xl:grid-cols-[360px_1fr] gap-4 h-[calc(100vh-195px)] min-h-[540px]">

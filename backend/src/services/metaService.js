@@ -171,12 +171,13 @@ export async function sendSenderAction({ igUserId, recipientId, senderAction, ac
   }
 }
 
-export async function fetchConversationMessages({ igUserId, accessToken, platform = 'instagram' }) {
-  // Best-effort: fetch conversations. Requires appropriate permissions.
-  return graphRequest(`/${igUserId}/conversations`, {
+export async function fetchConversationMessages({ igUserId, accessToken, platform = 'instagram', apiHost = 'graph.facebook.com' }) {
+  const endpoint = apiHost === 'graph.instagram.com' ? '/me/conversations' : `/${igUserId}/conversations`;
+  return graphRequest(endpoint, {
     method: 'GET',
-    params: { platform, fields: 'id,updated_time,participants,messages.limit(20){id,created_time,from,to,message}' },
+    params: { platform, fields: 'id,updated_time,participants,messages.limit(15){id,created_time,from,to,message}' },
     accessToken,
+    apiHost,
   });
 }
 
