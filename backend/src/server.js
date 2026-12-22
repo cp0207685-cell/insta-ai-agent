@@ -93,9 +93,13 @@ async function bootstrap() {
   app.use(express.urlencoded({ extended: true }));
   app.use(cookieParser());
 
-  const apiLimiter = rateLimit({ windowMs: 15 * 60 * 1000, max: env.nodeEnv === 'production' ? 1000 : 100000, standardHeaders: true, legacyHeaders: false, skip: (req) => req.path === '/health' });
+  const apiLimiter = rateLimit({ windowMs: 15 * 60 * 1000, max: env.nodeEnv === 'production' ? 1000 : 100000, standardHeaders: true, legacyHeaders: false, skip: (req) => req.path === '/health' || req.path === '/ping' });
   app.use('/api', apiLimiter);
   app.use('/api', requireCsrf);
+
+  app.get('/api/ping', (_req, res) => {
+    res.json({ ok: true, time: new Date().toISOString() });
+  });
 
   app.get('/api/health', async (_req, res) => {
     try {
@@ -141,8 +145,29 @@ async function bootstrap() {
   // Start background worker in same process for simple deployment.
   startWorker();
 
+  // Optional keep-alive ping to external public URL (e.g. Render) so 15-min idle timer resets cleanly
+  let keepAliveTimer = null;
+  const keepAliveEnabled = process.env.KEEP_ALIVE_ENABLED !== 'false' && env.nodeEnv === 'production' && /^https:\/\//i.test(env.appBaseUrl || '');
+  if (keepAliveEnabled) {
+    const intervalMs = Math.max(60_000, Number.parseInt(process.env.KEEP_ALIVE_INTERVAL_MS || '600000', 10) || 600_000);
+    const pingUrl = `${env.appBaseUrl.replace(/\/$/, '')}/api/ping`;
+    const sendKeepAlive = () => {
+      fetch(pingUrl, { signal: AbortSignal.timeout(10_000) })
+        .then((r) => {
+          if (!r.ok) logger.warn('Keep-alive ping non-OK', { status: r.status });
+        })
+        .catch((err) => {
+          logger.warn('Keep-alive ping failed', { error: err.message });
+        });
+    };
+    keepAliveTimer = setInterval(sendKeepAlive, intervalMs);
+    keepAliveTimer.unref?.();
+    logger.info('Keep-alive pinger enabled', { pingUrl, intervalMs });
+  }
+
   const shutdown = async () => {
     logger.info('Shutting down...');
+    if (keepAliveTimer) clearInterval(keepAliveTimer);
     stopWorker();
     io.close();
     server.close();

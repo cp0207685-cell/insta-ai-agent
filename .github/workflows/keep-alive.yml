@@ -1,0 +1,17 @@
+name: Keep Render Service Awake
+
+on:
+  schedule:
+    - cron: '*/10 * * * *'
+  workflow_dispatch:
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ping Render /api/ping endpoint
+        run: |
+          code=$(curl -sS -m 45 -o /tmp/ping.json -w "%{http_code}" https://insta-ai-agent-qtx9.onrender.com/api/ping || echo "000")
+          echo "HTTP status: $code"
+          cat /tmp/ping.json || true
+          test "$code" = "200"
