@@ -327,6 +327,8 @@ export default function AIProvidersPage({ setNotice, setError }) {
           <div>
             <label className="text-xs text-zinc-400">Key Label / Name</label>
             <input
+              name="ai-provider-label"
+              autoComplete="off"
               value={form.label}
               onChange={(e) => setForm({ ...form, label: e.target.value })}
               placeholder={`e.g. ${selectedMeta?.name || 'Primary'} Account 1`}
@@ -343,7 +345,8 @@ export default function AIProvidersPage({ setNotice, setError }) {
             </div>
             <input
               type={showKey ? 'text' : 'password'}
-              autoComplete="off"
+              name="ai-provider-secret"
+              autoComplete="new-password"
               value={form.apiKey}
               onChange={(e) => setForm({ ...form, apiKey: e.target.value })}
               placeholder={selectedMeta?.keyPlaceholder || 'Paste API key...'}

@@ -97,6 +97,25 @@ export async function getInstagramLoginMe(accessToken) {
   });
 }
 
+export async function getPageSubscribedApps(pageId, accessToken) {
+  return graphRequest(`/${pageId}/subscribed_apps`, {
+    method: 'GET',
+    accessToken,
+    apiHost: 'graph.facebook.com',
+  });
+}
+
+export async function subscribePageWebhook(pageId, accessToken) {
+  return graphRequest(`/${pageId}/subscribed_apps`, {
+    method: 'POST',
+    accessToken,
+    apiHost: 'graph.facebook.com',
+    body: {
+      subscribed_fields: ['messages', 'messaging_postbacks', 'messaging_optins', 'message_reads'],
+    },
+  });
+}
+
 export async function sendInstagramMessage({ igUserId, recipientId, text, accessToken, messagingType = 'RESPONSE', tag = null, apiHost = 'graph.facebook.com' }) {
   // Instagram messaging uses the IG professional account ID (or /me on graph.instagram.com).
   const body = {

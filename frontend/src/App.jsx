@@ -1111,6 +1111,8 @@ function ConnectionsPage({ setNotice, setError }) {
   const [manualToken, setManualToken] = useState('');
   const [manualIgId, setManualIgId] = useState('');
   const [connectingManual, setConnectingManual] = useState(false);
+  const [verifying, setVerifying] = useState(false);
+  const [verifyResult, setVerifyResult] = useState(null);
 
   const load = async () => {
     try {
@@ -1161,10 +1163,32 @@ function ConnectionsPage({ setNotice, setError }) {
   const disconnect = async () => {
     try {
       await api('/api/meta/disconnect', { method: 'POST' });
+      setVerifyResult(null);
       setNotice('Disconnected Instagram account');
       load();
     } catch (e) {
       setError(e.message);
+    }
+  };
+
+  const verifyConnection = async () => {
+    setVerifying(true);
+    setError('');
+    try {
+      const res = await api('/api/meta/verify-connection', { method: 'POST' });
+      setVerifyResult(res);
+      if (res.tokenValid) {
+        setNotice(res.subscribedNow
+          ? 'Token verified & Page webhook subscription activated!'
+          : 'Instagram token verified & live!');
+      } else {
+        setError(`Meta token error: ${res.tokenError || 'Token invalid or expired'}`);
+      }
+      await load();
+    } catch (e) {
+      setError(e.message);
+    } finally {
+      setVerifying(false);
     }
   };
 
@@ -1213,7 +1237,18 @@ function ConnectionsPage({ setNotice, setError }) {
 
         <div className="space-y-4">
           <div className="bg-[#09090d]/95 border border-white/10 rounded-2xl p-5 space-y-3">
-            <h3 className="font-semibold text-white">Connected Instagram Account</h3>
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="font-semibold text-white">Connected Instagram Account</h3>
+              {status?.connectedAccount && (
+                <button
+                  onClick={verifyConnection}
+                  disabled={verifying}
+                  className="px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-xs text-white disabled:opacity-50"
+                >
+                  {verifying ? 'Checking...' : 'Verify Token & Webhook'}
+                </button>
+              )}
+            </div>
             {status?.connectedAccount ? (
               <div className="space-y-2 text-sm">
                 <div className="flex justify-between"><span className="text-zinc-400">Username</span><span className="text-white">{status.connectedAccount.username ? `@${status.connectedAccount.username}` : '-'}</span></div>
@@ -1221,6 +1256,14 @@ function ConnectionsPage({ setNotice, setError }) {
                 <div className="flex justify-between"><span className="text-zinc-400">API Host</span><span><code>{status.connectedAccount.api_host}</code></span></div>
                 <div className="flex justify-between"><span className="text-zinc-400">Active / Token</span><Badge tone={status.connectedAccount.has_token ? 'green' : 'red'}>{status.connectedAccount.has_token ? 'Connected & Encrypted' : 'Missing Token'}</Badge></div>
                 <div className="flex justify-between"><span className="text-zinc-400">Token Expires</span><span>{formatTime(status.connectedAccount.token_expires_at)}</span></div>
+                {verifyResult && (
+                  <div className={`mt-2 p-3 rounded-xl border text-xs space-y-1 ${verifyResult.tokenValid ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-200' : 'bg-red-500/10 border-red-500/30 text-red-200'}`}>
+                    <div>Token Check: {verifyResult.tokenValid ? `Valid (@${verifyResult.igProfile?.username || status.connectedAccount.ig_user_id})` : `Invalid — ${verifyResult.tokenError}`}</div>
+                    {verifyResult.pageId && (
+                      <div>Page Webhook Sub: {verifyResult.subscriptionError ? `Error — ${verifyResult.subscriptionError}` : `${(verifyResult.subscribedApps || []).length} app(s) subscribed${verifyResult.subscribedNow ? ' (activated now)' : ''}`}</div>
+                    )}
+                  </div>
+                )}
               </div>
             ) : (
               <div className="text-sm text-zinc-400">No Instagram account connected yet. Use OAuth or paste a token below.</div>

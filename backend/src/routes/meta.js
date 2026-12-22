@@ -2,9 +2,18 @@ import express from 'express';
 import { z } from 'zod';
 import { asyncHandler } from '../utils/asyncHandler.js';
 import { env } from '../config/env.js';
-import { verifyMetaSignature, encryptText, randomToken } from '../utils/crypto.js';
+import { verifyMetaSignature, encryptText, decryptText, randomToken } from '../utils/crypto.js';
 import { storeWebhookEvent, enqueueWebhookProcessing, logActivity } from '../services/inboxService.js';
-import { getOAuthUrl, exchangeCodeForToken, exchangeForLongLivedToken, getPages, getInstagramProfile, getInstagramLoginMe } from '../services/metaService.js';
+import {
+  getOAuthUrl,
+  exchangeCodeForToken,
+  exchangeForLongLivedToken,
+  getPages,
+  getInstagramProfile,
+  getInstagramLoginMe,
+  getPageSubscribedApps,
+  subscribePageWebhook,
+} from '../services/metaService.js';
 import { requireAdmin } from '../middleware/auth.js';
 import { query } from '../config/db.js';
 import { getActiveInstagramAccount, upsertConnectedInstagramAccount } from '../services/conversationService.js';
@@ -257,6 +266,65 @@ router.post('/manual-connect', requireAdmin, asyncHandler(async (req, res) => {
       page_id: savedAccount.page_id,
       api_host: apiHost,
     },
+  });
+}));
+
+// Admin: verify stored token & Page webhook subscription
+router.post('/verify-connection', requireAdmin, asyncHandler(async (req, res) => {
+  const account = await getActiveInstagramAccount();
+  if (!account) {
+    return res.status(400).json({ ok: false, error: 'No Instagram account connected yet.' });
+  }
+  const token = account.access_token_encrypted ? decryptText(account.access_token_encrypted) : null;
+  if (!token) {
+    return res.status(400).json({ ok: false, error: 'Connected account has no stored access token.' });
+  }
+  const apiHost = account.metadata?.apiHost || 'graph.facebook.com';
+  let igProfile = null;
+  let tokenError = null;
+  try {
+    igProfile = await getInstagramProfile(account.ig_user_id, token, apiHost);
+  } catch (err) {
+    tokenError = err.message;
+  }
+
+  let subscribedApps = null;
+  let subscriptionError = null;
+  let subscribedNow = false;
+  if (!tokenError && account.page_id && apiHost === 'graph.facebook.com') {
+    try {
+      const subRes = await getPageSubscribedApps(account.page_id, token);
+      subscribedApps = subRes?.data || [];
+      const hasThisApp = subscribedApps.some((a) => String(a.id) === String(env.meta.appId));
+      if (!hasThisApp) {
+        await subscribePageWebhook(account.page_id, token);
+        subscribedNow = true;
+        const afterRes = await getPageSubscribedApps(account.page_id, token);
+        subscribedApps = afterRes?.data || [];
+      }
+    } catch (err) {
+      subscriptionError = err.message;
+    }
+  }
+
+  await logActivity('admin', req.admin.id, 'meta_connection_verified', 'instagram_account', account.ig_user_id, {
+    tokenValid: !tokenError,
+    tokenError,
+    pageId: account.page_id || null,
+    subscribedNow,
+    subscriptionError,
+  }, tokenError ? 'warn' : 'info');
+
+  res.json({
+    ok: !tokenError,
+    tokenValid: !tokenError,
+    tokenError,
+    apiHost,
+    pageId: account.page_id || null,
+    igProfile: igProfile ? { id: igProfile.id || igProfile.user_id, username: igProfile.username, name: igProfile.name } : null,
+    subscribedApps: subscribedApps ? subscribedApps.map((a) => ({ id: a.id, name: a.name, subscribed_fields: a.subscribed_fields })) : null,
+    subscribedNow,
+    subscriptionError,
   });
 }));
 
