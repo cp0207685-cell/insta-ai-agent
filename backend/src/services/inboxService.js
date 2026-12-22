@@ -1,9 +1,9 @@
-import { query, withTransaction } from '../config/db.js';
+import { query } from '../config/db.js';
 import { logger } from '../utils/logger.js';
 import { emit } from './realtime.js';
 import { getAISettings } from './settingsService.js';
-import { parseWebhookPayload, sendInstagramMessage, sendSenderAction, isWithinMessagingWindow } from './metaService.js';
-import { getOrCreateInstagramAccount, getActiveInstagramAccount, upsertInstagramUser, getOrCreateConversation, getConversationById, markManualActivity, getModeRow } from './conversationService.js';
+import { parseWebhookPayload, sendInstagramMessage, sendSenderAction, isWithinMessagingWindow, getInstagramProfile } from './metaService.js';
+import { getActiveInstagramAccount, upsertInstagramUser, getOrCreateConversation, getConversationById, markManualActivity, getModeRow } from './conversationService.js';
 import { enqueueJob, scheduleAutoResume } from './queueService.js';
 import { generateAIReply, generateReplyFromAdminDraft, extractAndStoreSimpleMemory } from './aiService.js';
 import { decryptText } from '../utils/crypto.js';
@@ -99,7 +99,22 @@ async function handleInboundMessageEvent(item, webhookEvent) {
     return { status: 'ignored', reason: 'missing_sender' };
   }
 
-  const igUser = await upsertInstagramUser({ igSenderId: senderId });
+  let igUser = await upsertInstagramUser({ igSenderId: senderId });
+  if (!igUser.username && igAccount.access_token_encrypted) {
+    try {
+      const token = decryptText(igAccount.access_token_encrypted);
+      const apiHost = igAccount.metadata?.apiHost || 'graph.facebook.com';
+      const prof = await getInstagramProfile(senderId, token, apiHost);
+      if (prof?.username || prof?.name) {
+        igUser = await upsertInstagramUser({
+          igSenderId: senderId,
+          username: prof.username || null,
+          name: prof.name || null,
+          profilePicUrl: prof.profile_picture_url || null,
+        });
+      }
+    } catch {}
+  }
   const windowExpiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000);
   const conversation = await getOrCreateConversation({
     instagramAccountId: igAccount.id,
@@ -234,9 +249,10 @@ export async function processInboundMessageJob(payload) {
     // Optional: mark seen / typing on
     const account = (await query('SELECT * FROM instagram_accounts WHERE id=$1', [latest.instagram_account_id])).rows[0];
     const accessToken = account?.access_token_encrypted ? decryptText(account.access_token_encrypted) : null;
+    const apiHost = account?.metadata?.apiHost || 'graph.facebook.com';
     if (accessToken && latestSettings.typing_indicator_enabled) {
-      await sendSenderAction({ igUserId: account.ig_user_id, recipientId: latest.ig_sender_id, senderAction: 'mark_seen', accessToken });
-      await sendSenderAction({ igUserId: account.ig_user_id, recipientId: latest.ig_sender_id, senderAction: 'typing_on', accessToken });
+      await sendSenderAction({ igUserId: account.ig_user_id, recipientId: latest.ig_sender_id, senderAction: 'mark_seen', accessToken, apiHost });
+      await sendSenderAction({ igUserId: account.ig_user_id, recipientId: latest.ig_sender_id, senderAction: 'typing_on', accessToken, apiHost });
     }
 
     emit('conversation:typing', { conversationId, state: 'generating' });
@@ -261,12 +277,13 @@ export async function processInboundMessageJob(payload) {
       text: ai.text,
       accessToken,
       messagingType: 'RESPONSE',
+      apiHost,
     });
 
     const outRes = await query(
       `INSERT INTO messages (conversation_id, direction, sender_type, ig_message_id, message_type, content_text, raw_payload, generated_by_ai, generation_mode, status, meta_status, sent_at)
        VALUES ($1,'outbound','ai',$2,'text',$3,$4,TRUE,'AUTO_AI','sent',$5,NOW()) RETURNING *`,
-      [conversationId, sendResult?.message_id || null, ai.text, JSON.stringify({ sendResult, usage: ai.usage, model: ai.model }), 'sent']
+      [conversationId, sendResult?.message_id || null, ai.text, JSON.stringify({ sendResult, usage: ai.usage, model: ai.model, provider: ai.provider }), 'sent']
     );
     const outMsg = outRes.rows[0];
 
@@ -282,6 +299,9 @@ export async function processInboundMessageJob(payload) {
       inboundMessageId: inbound.id,
       outboundMessageId: outMsg.id,
       metaMessageId: sendResult?.message_id || null,
+      provider: ai.provider,
+      providerLabel: ai.providerLabel,
+      model: ai.model,
     });
 
     emit('message:new', { conversationId, message: outMsg });

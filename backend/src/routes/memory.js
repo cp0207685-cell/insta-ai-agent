@@ -4,9 +4,12 @@ import { asyncHandler } from '../utils/asyncHandler.js';
 import { requireAdmin } from '../middleware/auth.js';
 import { query } from '../config/db.js';
 import { logActivity } from '../services/inboxService.js';
+import { validateUuidParam } from '../utils/validation.js';
 
 const router = express.Router();
 router.use(requireAdmin);
+router.param('instagramUserId', validateUuidParam('instagramUserId'));
+router.param('id', validateUuidParam('memory ID'));
 
 router.get('/user/:instagramUserId', asyncHandler(async (req, res) => {
   const rows = (await query(

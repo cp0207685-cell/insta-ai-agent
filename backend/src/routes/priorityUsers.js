@@ -4,9 +4,11 @@ import { asyncHandler } from '../utils/asyncHandler.js';
 import { requireAdmin } from '../middleware/auth.js';
 import { query } from '../config/db.js';
 import { logActivity } from '../services/inboxService.js';
+import { validateUuidParam } from '../utils/validation.js';
 
 const router = express.Router();
 router.use(requireAdmin);
+router.param('id', validateUuidParam('priority user ID'));
 
 router.get('/', asyncHandler(async (_req, res) => {
   const resq = await query(

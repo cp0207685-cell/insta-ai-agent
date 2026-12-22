@@ -1,13 +1,35 @@
 ﻿import { query, withTransaction } from '../config/db.js';
 import { clampMinutes } from './settingsService.js';
 
-export async function getOrCreateInstagramAccount({ igUserId, pageId = null, username = null, name = null, accessTokenEncrypted = null }) {
-  const existing = await query('SELECT * FROM instagram_accounts WHERE ig_user_id=$1', [String(igUserId)]);
-  if (existing.rows[0]) return existing.rows[0];
+export async function upsertConnectedInstagramAccount({
+  igUserId,
+  pageId = null,
+  username = null,
+  name = null,
+  accessTokenEncrypted,
+  tokenExpiresAt = null,
+  connectedByAdminId = null,
+  metadata = {},
+}) {
+  const idStr = String(igUserId);
+  const existing = await query('SELECT id FROM instagram_accounts WHERE ig_user_id=$1', [idStr]);
+  if (existing.rows[0]) {
+    const res = await query(
+      `UPDATE instagram_accounts
+       SET page_id=COALESCE($2, page_id), username=COALESCE($3, username), name=COALESCE($4, name),
+           access_token_encrypted=$5, token_expires_at=COALESCE($6, token_expires_at), is_active=TRUE,
+           metadata=$7, updated_at=NOW()
+       WHERE ig_user_id=$1
+       RETURNING *`,
+      [idStr, pageId, username, name, accessTokenEncrypted, tokenExpiresAt, JSON.stringify(metadata)]
+    );
+    return res.rows[0];
+  }
   const res = await query(
-    `INSERT INTO instagram_accounts (ig_user_id, page_id, username, name, access_token_encrypted)
-     VALUES ($1,$2,$3,$4,$5) RETURNING *`,
-    [String(igUserId), pageId, username, name, accessTokenEncrypted]
+    `INSERT INTO instagram_accounts (ig_user_id, page_id, username, name, access_token_encrypted, token_expires_at, is_active, connected_by_admin_id, metadata)
+     VALUES ($1,$2,$3,$4,$5,$6,TRUE,$7,$8)
+     RETURNING *`,
+    [idStr, pageId, username, name, accessTokenEncrypted, tokenExpiresAt, connectedByAdminId, JSON.stringify(metadata)]
   );
   return res.rows[0];
 }

@@ -5,15 +5,17 @@ import { requireAdmin } from '../middleware/auth.js';
 import { query } from '../config/db.js';
 import { listConversations, getConversationById, getConversationMessages, markManualActivity, setConversationMode, getModeRow } from '../services/conversationService.js';
 import { getAISettings } from '../services/settingsService.js';
-import { scheduleAutoResume, cancelPendingAutoResume, enqueueJob } from '../services/queueService.js';
+import { scheduleAutoResume, cancelPendingAutoResume } from '../services/queueService.js';
 import { emit } from '../services/realtime.js';
 import { logActivity, markConversationRead } from '../services/inboxService.js';
 import { generateReplyFromAdminDraft } from '../services/aiService.js';
 import { sendInstagramMessage, sendSenderAction, isWithinMessagingWindow } from '../services/metaService.js';
 import { decryptText } from '../utils/crypto.js';
+import { validateUuidParam } from '../utils/validation.js';
 
 const router = express.Router();
 router.use(requireAdmin);
+router.param('id', validateUuidParam('conversation ID'));
 
 router.get('/', asyncHandler(async (req, res) => {
   const { status, search, limit } = req.query;
@@ -51,10 +53,11 @@ router.post('/:id/mode', asyncHandler(async (req, res) => {
   const parsed = schema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: 'Invalid mode payload', details: parsed.error.flatten() });
   const settings = await getAISettings();
+  const isAiActive = parsed.data.mode === 'AI_ACTIVE';
   const result = await setConversationMode(req.params.id, {
     mode: parsed.data.mode,
-    autoResumeEnabled: parsed.data.autoResumeEnabled,
-    manualTakeoverPermanent: parsed.data.manualTakeoverPermanent,
+    autoResumeEnabled: isAiActive ? true : parsed.data.autoResumeEnabled,
+    manualTakeoverPermanent: isAiActive ? false : parsed.data.manualTakeoverPermanent,
     resumeAfterMinutes: parsed.data.resumeAfterMinutes ?? settings.auto_resume_minutes,
     updatedByAdminId: req.admin.id,
     reason: 'manual_mode_change',
@@ -137,7 +140,14 @@ async function getAccountAndToken(conversation) {
   return { account, token };
 }
 
-async function sendDirectAdminMessage({ conversationId, adminId, text, permanent }) {
+async function applyAdminManualTakeover(conversationId, { adminId, autoResumeMinutes, permanent }) {
+  const modeResult = await markManualActivity(conversationId, { adminId, autoResumeMinutes, permanent });
+  if (!permanent && modeResult.nextResumeAt) await scheduleAutoResume(conversationId, modeResult.nextResumeAt);
+  else await cancelPendingAutoResume(conversationId);
+  return modeResult;
+}
+
+async function prepareAdminSendContext(conversationId) {
   const conversation = await getConversationById(conversationId);
   if (!conversation) throw Object.assign(new Error('Conversation not found'), { status: 404 });
   const settings = await getAISettings();
@@ -145,8 +155,69 @@ async function sendDirectAdminMessage({ conversationId, adminId, text, permanent
     throw Object.assign(new Error('Cannot send: outside 24-hour messaging window. Wait for user to message or use an approved message tag if applicable.'), { status: 400 });
   }
   const { account, token } = await getAccountAndToken(conversation);
+  return { conversation, settings, account, token };
+}
 
-  // Save as pending outbound admin message (exact text)
+async function deliverAdminOutboundMessage({
+  conversationId,
+  conversation,
+  account,
+  token,
+  outMsg,
+  text,
+  adminId,
+  draftMsg = null,
+  typingIndicatorEnabled = false,
+}) {
+  const apiHost = account.metadata?.apiHost || 'graph.facebook.com';
+  try {
+    if (typingIndicatorEnabled) {
+      await sendSenderAction({ igUserId: account.ig_user_id, recipientId: conversation.ig_sender_id, senderAction: 'typing_on', accessToken: token, apiHost });
+    }
+    const sendResult = await sendInstagramMessage({
+      igUserId: account.ig_user_id,
+      recipientId: conversation.ig_sender_id,
+      text,
+      accessToken: token,
+      messagingType: 'RESPONSE',
+      apiHost,
+    });
+    await query(`UPDATE messages SET status='sent', meta_status='sent', ig_message_id=$2, sent_at=NOW() WHERE id=$1`, [outMsg.id, sendResult?.message_id || null]);
+    if (draftMsg) await query(`UPDATE messages SET status='draft_used' WHERE id=$1`, [draftMsg.id]);
+    await query(`UPDATE conversations SET last_message_at=NOW(), last_outbound_at=NOW(), last_message_preview=$2, last_message_direction='outbound', updated_at=NOW(), last_error=NULL WHERE id=$1`, [conversationId, text.slice(0, 200)]);
+
+    const actionName = draftMsg ? 'admin_ai_generated_message_sent' : 'admin_direct_message_sent';
+    await logActivity('admin', adminId, actionName, 'conversation', conversationId, {
+      ...(draftMsg ? { draftMessageId: draftMsg.id } : {}),
+      outboundMessageId: outMsg.id,
+      metaMessageId: sendResult?.message_id || null,
+    });
+    const sent = (await query('SELECT * FROM messages WHERE id=$1', [outMsg.id])).rows[0];
+    if (draftMsg) {
+      emit('compose:status', { conversationId, state: 'sent', draftMessageId: draftMsg.id, outboundMessageId: outMsg.id, message: 'Message sent to Instagram.' });
+    }
+    emit('message:new', { conversationId, message: sent });
+    emit('conversation:updated', { conversationId });
+    return sent;
+  } catch (err) {
+    await query(`UPDATE messages SET status='failed', meta_error=$2 WHERE id=$1`, [outMsg.id, String(err.message).slice(0, 1000)]);
+    await query(`UPDATE conversations SET last_error=$2, updated_at=NOW() WHERE id=$1`, [conversationId, String(err.message).slice(0, 1000)]);
+    const failAction = draftMsg ? 'admin_ai_generated_message_failed' : 'admin_direct_message_failed';
+    await logActivity('admin', adminId, failAction, 'conversation', conversationId, {
+      ...(draftMsg ? { draftMessageId: draftMsg.id } : {}),
+      error: err.message,
+    }, 'error');
+    if (draftMsg) {
+      emit('compose:status', { conversationId, state: 'error', draftMessageId: draftMsg.id, message: err.message });
+    }
+    emit('conversation:updated', { conversationId });
+    throw err;
+  }
+}
+
+async function sendDirectAdminMessage({ conversationId, adminId, text, permanent }) {
+  const { conversation, settings, account, token } = await prepareAdminSendContext(conversationId);
+
   const msgRes = await query(
     `INSERT INTO messages (conversation_id, direction, sender_type, message_type, content_text, generated_by_ai, generation_mode, status)
      VALUES ($1,'outbound','admin','text',$2,FALSE,'DIRECT','sending') RETURNING *`,
@@ -154,42 +225,24 @@ async function sendDirectAdminMessage({ conversationId, adminId, text, permanent
   );
   const msg = msgRes.rows[0];
 
-  // Manual takeover + timer reset
-  const modeResult = await markManualActivity(conversationId, { adminId, autoResumeMinutes: settings.auto_resume_minutes, permanent });
-  if (!permanent && modeResult.nextResumeAt) await scheduleAutoResume(conversationId, modeResult.nextResumeAt);
-  else await cancelPendingAutoResume(conversationId);
-
+  const modeResult = await applyAdminManualTakeover(conversationId, { adminId, autoResumeMinutes: settings.auto_resume_minutes, permanent });
   emit('conversation:updated', { conversationId });
-  emit('message:new', { conversationId, message: msg });
 
-  try {
-    const sendResult = await sendInstagramMessage({ igUserId: account.ig_user_id, recipientId: conversation.ig_sender_id, text, accessToken: token, messagingType: 'RESPONSE' });
-    await query(`UPDATE messages SET status='sent', meta_status='sent', ig_message_id=$2, sent_at=NOW() WHERE id=$1`, [msg.id, sendResult?.message_id || null]);
-    await query(`UPDATE conversations SET last_message_at=NOW(), last_outbound_at=NOW(), last_message_preview=$2, last_message_direction='outbound', updated_at=NOW(), last_error=NULL WHERE id=$1`, [conversationId, text.slice(0, 200)]);
-    await logActivity('admin', adminId, 'admin_direct_message_sent', 'conversation', conversationId, { messageId: msg.id, metaMessageId: sendResult?.message_id || null });
-    const sent = (await query('SELECT * FROM messages WHERE id=$1', [msg.id])).rows[0];
-    emit('message:new', { conversationId, message: sent });
-    emit('conversation:updated', { conversationId });
-    return { ok: true, message: sent, mode: modeResult.mode, nextResumeAt: modeResult.nextResumeAt };
-  } catch (err) {
-    await query(`UPDATE messages SET status='failed', meta_error=$2 WHERE id=$1`, [msg.id, String(err.message).slice(0, 1000)]);
-    await query(`UPDATE conversations SET last_error=$2, updated_at=NOW() WHERE id=$1`, [conversationId, String(err.message).slice(0, 1000)]);
-    await logActivity('admin', adminId, 'admin_direct_message_failed', 'conversation', conversationId, { error: err.message }, 'error');
-    emit('conversation:updated', { conversationId });
-    throw err;
-  }
+  const sent = await deliverAdminOutboundMessage({
+    conversationId,
+    conversation,
+    account,
+    token,
+    outMsg: msg,
+    text,
+    adminId,
+  });
+  return { ok: true, message: sent, mode: modeResult.mode, nextResumeAt: modeResult.nextResumeAt };
 }
 
 async function composeAndSendAiGeneratedMessage({ conversationId, adminId, draftText, permanent }) {
-  const conversation = await getConversationById(conversationId);
-  if (!conversation) throw Object.assign(new Error('Conversation not found'), { status: 404 });
-  const settings = await getAISettings();
-  if (!isWithinMessagingWindow(conversation.last_inbound_at)) {
-    throw Object.assign(new Error('Cannot send: outside 24-hour messaging window. Wait for user to message or use an approved message tag if applicable.'), { status: 400 });
-  }
-  const { account, token } = await getAccountAndToken(conversation);
+  const { conversation, settings, account, token } = await prepareAdminSendContext(conversationId);
 
-  // Save private draft instruction (never sent to Instagram)
   const draftRes = await query(
     `INSERT INTO messages (conversation_id, direction, sender_type, message_type, content_text, ai_draft_input, generated_by_ai, generation_mode, status)
      VALUES ($1,'internal','admin','draft','[ADMIN DRAFT INSTRUCTION]',$2,FALSE,'AI_GENERATION','draft_saved') RETURNING *`,
@@ -197,19 +250,13 @@ async function composeAndSendAiGeneratedMessage({ conversationId, adminId, draft
   );
   const draftMsg = draftRes.rows[0];
 
-  // Manual takeover + timer reset (admin is active)
-  const modeResult = await markManualActivity(conversationId, { adminId, autoResumeMinutes: settings.auto_resume_minutes, permanent });
-  if (!permanent && modeResult.nextResumeAt) await scheduleAutoResume(conversationId, modeResult.nextResumeAt);
-  else await cancelPendingAutoResume(conversationId);
-
+  const modeResult = await applyAdminManualTakeover(conversationId, { adminId, autoResumeMinutes: settings.auto_resume_minutes, permanent });
   await logActivity('admin', adminId, 'admin_ai_draft_saved', 'conversation', conversationId, { draftMessageId: draftMsg.id });
-  emit('compose:status', { conversationId, state: 'generating', draftMessageId: draftMsg.id, message: 'AI is reading your instruction...' });
+  emit('compose:status', { conversationId, state: 'generating', draftMessageId: draftMsg.id, message: 'AI is writing...' });
   emit('conversation:updated', { conversationId });
 
-  // Generate final message
   let ai;
   try {
-    emit('compose:status', { conversationId, state: 'generating', draftMessageId: draftMsg.id, message: 'AI is writing...' });
     ai = await generateReplyFromAdminDraft({ conversation, draftText });
   } catch (err) {
     await query(`UPDATE messages SET status='generation_failed', meta_error=$2 WHERE id=$1`, [draftMsg.id, String(err.message).slice(0, 1000)]);
@@ -218,10 +265,8 @@ async function composeAndSendAiGeneratedMessage({ conversationId, adminId, draft
     throw err;
   }
 
-  // Emit the full generated text for UI typing animation (frontend animates locally; do not fake sending chars to IG)
-  emit('compose:generated', { conversationId, draftMessageId: draftMsg.id, text: ai.text, message: 'AI generated the message. Sending...' });
+  emit('compose:generated', { conversationId, draftMessageId: draftMsg.id, text: ai.text, message: `Generated via ${ai.providerName} (${ai.model}). Sending...` });
 
-  // Create outbound message (final AI-generated, to be sent)
   const outRes = await query(
     `INSERT INTO messages (conversation_id, direction, sender_type, message_type, content_text, ai_draft_input, generated_by_ai, generation_mode, status)
      VALUES ($1,'outbound','admin_ai','text',$2,$3,TRUE,'AI_GENERATION','sending') RETURNING *`,
@@ -229,33 +274,18 @@ async function composeAndSendAiGeneratedMessage({ conversationId, adminId, draft
   );
   const outMsg = outRes.rows[0];
 
-  try {
-    // Optional sender action
-    if (settings.typing_indicator_enabled) {
-      await sendSenderAction({ igUserId: account.ig_user_id, recipientId: conversation.ig_sender_id, senderAction: 'typing_on', accessToken: token });
-    }
-    const sendResult = await sendInstagramMessage({ igUserId: account.ig_user_id, recipientId: conversation.ig_sender_id, text: ai.text, accessToken: token, messagingType: 'RESPONSE' });
-    await query(`UPDATE messages SET status='sent', meta_status='sent', ig_message_id=$2, sent_at=NOW() WHERE id=$1`, [outMsg.id, sendResult?.message_id || null]);
-    await query(`UPDATE messages SET status='draft_used' WHERE id=$1`, [draftMsg.id]);
-    await query(`UPDATE conversations SET last_message_at=NOW(), last_outbound_at=NOW(), last_message_preview=$2, last_message_direction='outbound', updated_at=NOW(), last_error=NULL WHERE id=$1`, [conversationId, ai.text.slice(0, 200)]);
-    await logActivity('admin', adminId, 'admin_ai_generated_message_sent', 'conversation', conversationId, {
-      draftMessageId: draftMsg.id,
-      outboundMessageId: outMsg.id,
-      metaMessageId: sendResult?.message_id || null,
-    });
-    const sent = (await query('SELECT * FROM messages WHERE id=$1', [outMsg.id])).rows[0];
-    emit('compose:status', { conversationId, state: 'sent', draftMessageId: draftMsg.id, outboundMessageId: outMsg.id, message: 'Message sent to Instagram.' });
-    emit('message:new', { conversationId, message: sent });
-    emit('conversation:updated', { conversationId });
-    return { ok: true, draft: draftMsg, message: sent, generatedText: ai.text, nextResumeAt: modeResult.nextResumeAt };
-  } catch (err) {
-    await query(`UPDATE messages SET status='failed', meta_error=$2 WHERE id=$1`, [outMsg.id, String(err.message).slice(0, 1000)]);
-    await query(`UPDATE conversations SET last_error=$2, updated_at=NOW() WHERE id=$1`, [conversationId, String(err.message).slice(0, 1000)]);
-    await logActivity('admin', adminId, 'admin_ai_generated_message_failed', 'conversation', conversationId, { draftMessageId: draftMsg.id, error: err.message }, 'error');
-    emit('compose:status', { conversationId, state: 'error', draftMessageId: draftMsg.id, message: err.message });
-    emit('conversation:updated', { conversationId });
-    throw err;
-  }
+  const sent = await deliverAdminOutboundMessage({
+    conversationId,
+    conversation,
+    account,
+    token,
+    outMsg,
+    text: ai.text,
+    adminId,
+    draftMsg,
+    typingIndicatorEnabled: settings.typing_indicator_enabled,
+  });
+  return { ok: true, draft: draftMsg, message: sent, generatedText: ai.text, provider: ai.providerName, model: ai.model, nextResumeAt: modeResult.nextResumeAt };
 }
 
 export default router;

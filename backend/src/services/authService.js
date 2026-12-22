@@ -47,3 +47,14 @@ export async function getAdminById(id) {
   const res = await query('SELECT * FROM admins WHERE id=$1 AND is_active=TRUE', [id]);
   return sanitizeAdmin(res.rows[0]);
 }
+
+export async function changeAdminPassword(adminId, currentPassword, newPassword) {
+  const res = await query('SELECT * FROM admins WHERE id=$1 AND is_active=TRUE', [adminId]);
+  const admin = res.rows[0];
+  if (!admin) throw Object.assign(new Error('Account not found'), { status: 404 });
+  const ok = await bcrypt.compare(String(currentPassword), admin.password_hash);
+  if (!ok) throw Object.assign(new Error('Current password is incorrect'), { status: 400 });
+  const hash = await bcrypt.hash(String(newPassword), 12);
+  await query('UPDATE admins SET password_hash=$2, updated_at=NOW() WHERE id=$1', [adminId, hash]);
+  return true;
+}

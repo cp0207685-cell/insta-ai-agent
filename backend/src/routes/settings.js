@@ -21,7 +21,7 @@ const updateSchema = z.object({
   auto_resume_minutes: z.number().int().min(15).max(20).optional(),
   ai_generation_mode_default: z.enum(['AI_GENERATION', 'DIRECT']).optional(),
   typing_indicator_enabled: z.boolean().optional(),
-  model: z.string().min(1).max(100).optional(),
+  model: z.string().min(1).max(160).optional(),
   temperature: z.number().min(0).max(2).optional(),
   max_tokens: z.number().int().min(50).max(2000).optional(),
   personality: z.any().optional(),

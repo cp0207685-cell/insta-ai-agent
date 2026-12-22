@@ -2,13 +2,12 @@ import express from 'express';
 import { z } from 'zod';
 import { asyncHandler } from '../utils/asyncHandler.js';
 import { env } from '../config/env.js';
-import { verifyMetaSignature, encryptText } from '../utils/crypto.js';
+import { verifyMetaSignature, encryptText, randomToken } from '../utils/crypto.js';
 import { storeWebhookEvent, enqueueWebhookProcessing, logActivity } from '../services/inboxService.js';
-import { getOAuthUrl, exchangeCodeForToken, exchangeForLongLivedToken, getPages, getInstagramProfile } from '../services/metaService.js';
+import { getOAuthUrl, exchangeCodeForToken, exchangeForLongLivedToken, getPages, getInstagramProfile, getInstagramLoginMe } from '../services/metaService.js';
 import { requireAdmin } from '../middleware/auth.js';
 import { query } from '../config/db.js';
-import { getActiveInstagramAccount } from '../services/conversationService.js';
-import { randomToken } from '../utils/crypto.js';
+import { getActiveInstagramAccount, upsertConnectedInstagramAccount } from '../services/conversationService.js';
 
 const router = express.Router();
 
@@ -80,12 +79,15 @@ function makeEventKey(payload, signature) {
 // Admin: get connection status
 router.get('/status', requireAdmin, asyncHandler(async (_req, res) => {
   const account = await getActiveInstagramAccount();
-  const settingsRes = await query(`SELECT key, value FROM system_settings WHERE key IN ('meta_oauth_state')`);
   res.json({
-    configured: Boolean(env.meta.appId && env.meta.appSecret && env.meta.verifyToken),
+    configured: Boolean(env.meta.appId && env.meta.appSecret && env.meta.verifyToken && !String(env.meta.verifyToken).includes('change-this')),
+    hasAppId: Boolean(env.meta.appId),
+    hasAppSecret: Boolean(env.meta.appSecret),
+    hasVerifyToken: Boolean(env.meta.verifyToken && !String(env.meta.verifyToken).includes('change-this')),
     appId: env.meta.appId ? `${env.meta.appId.slice(0, 4)}...` : null,
     graphApiVersion: env.meta.graphApiVersion,
     redirectUri: env.meta.oauthRedirectUri,
+    webhookUrl: `${env.appBaseUrl}/api/meta/webhook`,
     scopes: env.meta.requiredScopes,
     connectedAccount: account ? {
       id: account.id,
@@ -95,6 +97,7 @@ router.get('/status', requireAdmin, asyncHandler(async (_req, res) => {
       is_active: account.is_active,
       token_expires_at: account.token_expires_at,
       has_token: Boolean(account.access_token_encrypted),
+      api_host: account.metadata?.apiHost || 'graph.facebook.com',
     } : null,
   });
 }));
@@ -158,78 +161,103 @@ router.get('/oauth/callback', asyncHandler(async (req, res) => {
   const encrypted = encryptText(page.access_token || longToken);
   const tokenExpiresAt = expiresIn ? new Date(Date.now() + Number(expiresIn) * 1000) : null;
 
-  const existing = await query('SELECT id FROM instagram_accounts WHERE ig_user_id=$1', [String(ig.id)]);
-  if (existing.rows[0]) {
-    await query(
-      `UPDATE instagram_accounts SET page_id=$2, username=$3, name=$4, access_token_encrypted=$5, token_expires_at=$6, is_active=TRUE, metadata=$7, updated_at=NOW() WHERE ig_user_id=$1`,
-      [String(ig.id), page.id, igProfile.username, igProfile.name, encrypted, tokenExpiresAt, JSON.stringify({ pageName: page.name, profile: igProfile })]
-    );
-  } else {
-    await query(
-      `INSERT INTO instagram_accounts (ig_user_id, page_id, username, name, access_token_encrypted, token_expires_at, is_active, connected_by_admin_id, metadata)
-       VALUES ($1,$2,$3,$4,$5,$6,TRUE,$7,$8)`,
-      [String(ig.id), page.id, igProfile.username, igProfile.name, encrypted, tokenExpiresAt, saved?.adminId || null, JSON.stringify({ pageName: page.name, profile: igProfile })]
-    );
-  }
+  await upsertConnectedInstagramAccount({
+    igUserId: ig.id,
+    pageId: page.id,
+    username: igProfile.username,
+    name: igProfile.name,
+    accessTokenEncrypted: encrypted,
+    tokenExpiresAt,
+    connectedByAdminId: saved?.adminId || null,
+    metadata: { pageName: page.name, profile: igProfile, apiHost: 'graph.facebook.com', connectedVia: 'oauth' },
+  });
 
   await logActivity('admin', saved?.adminId || null, 'meta_account_connected', 'instagram_account', String(ig.id), { username: igProfile.username, pageId: page.id });
-  res.send('<html><body style="font-family:sans-serif;padding:40px;background:#0b1020;color:#e8ecf7"><h2>Instagram account connected.</h2><p>You can close this window and return to the dashboard.</p><script>setTimeout(()=>window.close(),1500)</script></body></html>');
+  res.send('<html><body style="font-family:sans-serif;padding:40px;background:#000000;color:#e4e4e7"><h2>Instagram account connected.</h2><p>You can close this window and return to the dashboard.</p><script>setTimeout(()=>window.close(),1500)</script></body></html>');
 }));
 
-// Admin: manual connect (for system-user token / already-issued token)
+// Admin: manual connect (for system-user / Page / Instagram Login token)
 router.post('/manual-connect', requireAdmin, asyncHandler(async (req, res) => {
   const { accessToken, igUserId } = req.body || {};
-  if (!accessToken || typeof accessToken !== 'string') return res.status(400).json({ error: 'accessToken is required' });
+  const cleanToken = typeof accessToken === 'string' ? accessToken.trim() : '';
+  if (!cleanToken) return res.status(400).json({ error: 'accessToken is required' });
 
-  // Try to discover account: pages first, then assigned_instagram_accounts (system user tokens)
   let page = null;
   let ig = null;
-  try {
-    const pages = await getPages(accessToken);
-    page = (pages?.data || []).find((p) => p.instagram_business_account?.id) || null;
-    if (page?.instagram_business_account) ig = page.instagram_business_account;
-  } catch {}
+  let apiHost = cleanToken.startsWith('IG') ? 'graph.instagram.com' : 'graph.facebook.com';
 
+  if (apiHost === 'graph.facebook.com') {
+    try {
+      const pages = await getPages(cleanToken);
+      page = (pages?.data || []).find((p) => p.instagram_business_account?.id) || null;
+      if (page?.instagram_business_account) ig = page.instagram_business_account;
+    } catch {}
+
+    if (!ig) {
+      try {
+        const r = await fetch(`https://graph.facebook.com/${env.meta.graphApiVersion}/me/assigned_instagram_accounts?fields=id,username,name&access_token=${encodeURIComponent(cleanToken)}`);
+        const d = await r.json();
+        const found = (d?.data || []).find((x) => !igUserId || String(x.id) === String(igUserId)) || (d?.data || [])[0];
+        if (found?.id) ig = { id: found.id, username: found.username || null, name: found.name || null };
+      } catch {}
+    }
+  }
+
+  // Try Instagram Login API host if IG token or Facebook discovery returned nothing
   if (!ig) {
     try {
-      const r = await fetch(`https://graph.facebook.com/${env.meta.graphApiVersion}/me/assigned_instagram_accounts?fields=id,username,name&access_token=${encodeURIComponent(accessToken)}`);
-      const d = await r.json();
-      const found = (d?.data || []).find((x) => !igUserId || String(x.id) === String(igUserId)) || (d?.data || [])[0];
-      if (found?.id) ig = { id: found.id, username: found.username || null, name: found.name || null };
+      const me = await getInstagramLoginMe(cleanToken);
+      const meId = me?.user_id || me?.id;
+      if (meId) {
+        apiHost = 'graph.instagram.com';
+        ig = { id: String(meId), username: me.username || null, name: me.name || null, profile_picture_url: me.profile_picture_url || null };
+      }
     } catch {}
   }
 
   if (!ig?.id && igUserId) {
-    // last resort: use provided igUserId and fetch profile
-    ig = { id: String(igUserId) };
+    ig = { id: String(igUserId).trim() };
   }
-  if (!ig?.id) return res.status(400).json({ error: 'No Instagram account found for this token. Ensure the token has access to an Instagram professional account.' });
+  if (!ig?.id) {
+    return res.status(400).json({ error: 'Could not discover an Instagram account for this token. Verify the token permissions or also provide your Instagram User ID.' });
+  }
 
-  let igProfile = { username: ig.username || null, name: ig.name || null, profile_picture_url: null };
+  let igProfile = { username: ig.username || null, name: ig.name || null, profile_picture_url: ig.profile_picture_url || null };
   try {
-    const prof = await getInstagramProfile(ig.id, accessToken);
-    igProfile = { username: prof.username || igProfile.username, name: prof.name || igProfile.name, profile_picture_url: prof.profile_picture_url || null };
+    const prof = await getInstagramProfile(ig.id, cleanToken, apiHost);
+    igProfile = {
+      username: prof.username || igProfile.username,
+      name: prof.name || igProfile.name,
+      profile_picture_url: prof.profile_picture_url || igProfile.profile_picture_url || null,
+    };
   } catch {}
 
-  // For system-user tokens, also try to resolve page id if possible
-  let pageId = page?.id || null;
-  const encrypted = encryptText(accessToken);
-  const existing = await query('SELECT id FROM instagram_accounts WHERE ig_user_id=$1', [String(ig.id)]);
-  if (existing.rows[0]) {
-    await query(
-      `UPDATE instagram_accounts SET page_id=COALESCE($2,page_id), username=$3, name=$4, access_token_encrypted=$5, is_active=TRUE, metadata=$6, updated_at=NOW() WHERE ig_user_id=$1`,
-      [String(ig.id), pageId, igProfile.username, igProfile.name, encrypted, JSON.stringify({ pageName: page?.name || null, profile: igProfile, connectedVia: 'manual_token' })]
-    );
-  } else {
-    await query(
-      `INSERT INTO instagram_accounts (ig_user_id, page_id, username, name, access_token_encrypted, is_active, connected_by_admin_id, metadata)
-       VALUES ($1,$2,$3,$4,$5,TRUE,$6,$7)`,
-      [String(ig.id), pageId, igProfile.username, igProfile.name, encrypted, req.admin.id, JSON.stringify({ pageName: page?.name || null, profile: igProfile, connectedVia: 'manual_token' })]
-    );
-  }
+  const encrypted = encryptText(cleanToken);
+  const savedAccount = await upsertConnectedInstagramAccount({
+    igUserId: ig.id,
+    pageId: page?.id || null,
+    username: igProfile.username,
+    name: igProfile.name,
+    accessTokenEncrypted: encrypted,
+    connectedByAdminId: req.admin.id,
+    metadata: { pageName: page?.name || null, profile: igProfile, apiHost, connectedVia: 'manual_token' },
+  });
 
-  await logActivity('admin', req.admin.id, 'meta_account_connected_manual', 'instagram_account', String(ig.id), { username: igProfile.username, pageId });
-  res.json({ ok: true, account: { ig_user_id: String(ig.id), username: igProfile.username, name: igProfile.name, page_id: pageId } });
+  await logActivity('admin', req.admin.id, 'meta_account_connected_manual', 'instagram_account', String(ig.id), {
+    username: igProfile.username,
+    pageId: savedAccount.page_id,
+    apiHost,
+  });
+  res.json({
+    ok: true,
+    account: {
+      ig_user_id: String(ig.id),
+      username: igProfile.username,
+      name: igProfile.name,
+      page_id: savedAccount.page_id,
+      api_host: apiHost,
+    },
+  });
 }));
 
 // Admin: disconnect/deactivate

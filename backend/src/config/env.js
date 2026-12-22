@@ -15,12 +15,13 @@ function toFloat(value, fallback) {
 }
 
 const appBaseUrl = process.env.APP_BASE_URL || process.env.RENDER_EXTERNAL_URL || 'http://localhost:4000';
-const frontendUrl = process.env.FRONTEND_URL || (process.env.NODE_ENV === 'production' ? appBaseUrl : 'http://localhost:5173');
+const cleanBaseUrl = appBaseUrl.replace(/\/$/, '');
+const frontendUrl = process.env.FRONTEND_URL || (process.env.NODE_ENV === 'production' ? cleanBaseUrl : 'http://localhost:5173');
 
 export const env = {
   nodeEnv: process.env.NODE_ENV || 'development',
   port: toInt(process.env.SERVER_PORT || process.env.PORT, 4000),
-  appBaseUrl,
+  appBaseUrl: cleanBaseUrl,
   frontendUrl,
   databaseUrl: process.env.DATABASE_URL || 'postgresql://postgres:postgres@localhost:5432/instagram_ai_agent',
   jwtSecret: process.env.JWT_SECRET || 'dev-insecure-jwt-secret-change-me',
@@ -33,8 +34,8 @@ export const env = {
     appSecret: process.env.META_APP_SECRET || '',
     verifyToken: process.env.META_VERIFY_TOKEN || 'change-this-verify-token',
     graphApiVersion: process.env.META_GRAPH_API_VERSION || 'v21.0',
-    oauthRedirectUri: process.env.META_OAUTH_REDIRECT_URI || 'http://localhost:4000/api/meta/oauth/callback',
-    configId: process.env.META_CONFIG_ID || '998439636331583',
+    oauthRedirectUri: process.env.META_OAUTH_REDIRECT_URI || `${cleanBaseUrl}/api/meta/oauth/callback`,
+    configId: process.env.META_CONFIG_ID || (process.env.META_APP_ID === '1441187157800754' ? '998439636331583' : ''),
     requiredScopes: (process.env.META_REQUIRED_SCOPES || 'pages_show_list,business_management,instagram_basic,instagram_manage_messages,pages_read_engagement')
       .split(',')
       .map((s) => s.trim())

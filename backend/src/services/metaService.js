@@ -1,20 +1,23 @@
 import { env } from '../config/env.js';
 import { logger } from '../utils/logger.js';
 
-const GRAPH = `https://graph.facebook.com/${env.meta.graphApiVersion}`;
+function getGraphRoot(apiHost = 'graph.facebook.com') {
+  const host = apiHost === 'graph.instagram.com' ? 'graph.instagram.com' : 'graph.facebook.com';
+  return `https://${host}/${env.meta.graphApiVersion}`;
+}
 
-function buildUrl(path, params = {}) {
-  const url = new URL(`${GRAPH}${path.startsWith('/') ? '' : '/'}${path}`);
+function buildUrl(path, params = {}, apiHost = 'graph.facebook.com') {
+  const url = new URL(`${getGraphRoot(apiHost)}${path.startsWith('/') ? '' : '/'}${path}`);
   for (const [k, v] of Object.entries(params)) {
     if (v !== undefined && v !== null && v !== '') url.searchParams.set(k, v);
   }
   return url.toString();
 }
 
-async function graphRequest(path, { method = 'GET', params, body, accessToken } = {}) {
-  const url = buildUrl(path, { ...(params || {}), ...(method === 'GET' && accessToken ? { access_token: accessToken } : {}) });
+async function graphRequest(path, { method = 'GET', params, body, accessToken, apiHost = 'graph.facebook.com' } = {}) {
+  const url = buildUrl(path, { ...(params || {}), ...(method === 'GET' && accessToken ? { access_token: accessToken } : {}) }, apiHost);
   const headers = { 'Content-Type': 'application/json' };
-  const options = { method, headers };
+  const options = { method, headers, signal: AbortSignal.timeout(20000) };
   if (method !== 'GET') {
     const payload = { ...(body || {}) };
     if (accessToken) payload.access_token = accessToken;
@@ -73,32 +76,48 @@ export async function getPages(accessToken) {
   return graphRequest('/me/accounts', { method: 'GET', params: { fields: 'id,name,access_token,instagram_business_account{id,username,name,profile_picture_url}' }, accessToken });
 }
 
-export async function getInstagramProfile(igUserId, accessToken) {
+export async function getInstagramProfile(igUserId, accessToken, apiHost = 'graph.facebook.com') {
+  const fields = apiHost === 'graph.instagram.com'
+    ? 'user_id,username,name,profile_picture_url,followers_count,media_count'
+    : 'id,username,name,profile_picture_url,followers_count,media_count';
   return graphRequest(`/${igUserId}`, {
     method: 'GET',
-    params: { fields: 'id,username,name,profile_picture_url,followers_count,media_count' },
+    params: { fields },
     accessToken,
+    apiHost,
   });
 }
 
-export async function sendInstagramMessage({ igUserId, recipientId, text, accessToken, messagingType = 'RESPONSE', tag = null }) {
-  // Instagram messaging uses the IG professional account ID in path.
+export async function getInstagramLoginMe(accessToken) {
+  return graphRequest('/me', {
+    method: 'GET',
+    params: { fields: 'user_id,username,name,profile_picture_url' },
+    accessToken,
+    apiHost: 'graph.instagram.com',
+  });
+}
+
+export async function sendInstagramMessage({ igUserId, recipientId, text, accessToken, messagingType = 'RESPONSE', tag = null, apiHost = 'graph.facebook.com' }) {
+  // Instagram messaging uses the IG professional account ID (or /me on graph.instagram.com).
   const body = {
     recipient: { id: recipientId },
     message: { text },
     messaging_type: messagingType,
   };
   if (tag) body.tag = tag;
-  const data = await graphRequest(`/${igUserId}/messages`, { method: 'POST', accessToken, body });
+  const endpoint = apiHost === 'graph.instagram.com' ? '/me/messages' : `/${igUserId}/messages`;
+  const data = await graphRequest(endpoint, { method: 'POST', accessToken, body, apiHost });
   return data; // { recipient_id, message_id }
 }
 
-export async function sendSenderAction({ igUserId, recipientId, senderAction, accessToken }) {
+export async function sendSenderAction({ igUserId, recipientId, senderAction, accessToken, apiHost = 'graph.facebook.com' }) {
   // sender_action: typing_on, typing_off, mark_seen
   try {
-    return await graphRequest(`/${igUserId}/messages`, {
+    const endpoint = apiHost === 'graph.instagram.com' ? '/me/messages' : `/${igUserId}/messages`;
+    return await graphRequest(endpoint, {
       method: 'POST',
       accessToken,
+      apiHost,
       body: {
         recipient: { id: recipientId },
         sender_action: senderAction,

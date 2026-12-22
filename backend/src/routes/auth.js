@@ -2,7 +2,7 @@
 import rateLimit from 'express-rate-limit';
 import { z } from 'zod';
 import { asyncHandler } from '../utils/asyncHandler.js';
-import { authenticateAdmin, signAdminToken } from '../services/authService.js';
+import { authenticateAdmin, changeAdminPassword, signAdminToken } from '../services/authService.js';
 import { requireAdmin } from '../middleware/auth.js';
 import { env } from '../config/env.js';
 import { randomToken } from '../utils/crypto.js';
@@ -59,6 +59,18 @@ router.get('/me', requireAdmin, asyncHandler(async (req, res) => {
     res.cookie(env.csrfCookieName, randomToken(24), { httpOnly: false, secure, sameSite: 'lax', maxAge: 7 * 24 * 60 * 60 * 1000, path: '/' });
   }
   res.json({ admin: req.admin });
+}));
+
+router.post('/change-password', requireAdmin, asyncHandler(async (req, res) => {
+  const schema = z.object({
+    currentPassword: z.string().min(6).max(200),
+    newPassword: z.string().min(8).max(200),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: 'New password must be at least 8 characters' });
+  await changeAdminPassword(req.admin.id, parsed.data.currentPassword, parsed.data.newPassword);
+  await logActivity('admin', req.admin.id, 'admin_password_changed', 'admin', req.admin.id, {});
+  res.json({ ok: true });
 }));
 
 export default router;

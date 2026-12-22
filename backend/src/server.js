@@ -25,6 +25,7 @@ import dashboardRoutes from './routes/dashboard.js';
 import webhookAdminRoutes from './routes/webhookAdmin.js';
 import memoryRoutes from './routes/memory.js';
 import usersRoutes from './routes/users.js';
+import aiProvidersRoutes from './routes/aiProviders.js';
 import { requireCsrf } from './middleware/auth.js';
 
 async function bootstrap() {
@@ -72,7 +73,16 @@ async function bootstrap() {
     });
   });
 
-  app.use(helmet());
+  app.use(helmet({
+    contentSecurityPolicy: {
+      directives: {
+        ...helmet.contentSecurityPolicy.getDefaultDirectives(),
+        'img-src': ["'self'", 'data:', 'https:'],
+        'connect-src': ["'self'", 'ws:', 'wss:', 'https:'],
+      },
+    },
+    crossOriginOpenerPolicy: { policy: 'same-origin-allow-popups' },
+  }));
   app.use(cors({ origin: corsOrigin, credentials: true }));
   app.use(morgan(env.nodeEnv === 'production' ? 'combined' : 'dev'));
   // Capture raw body for Meta signature verification.
@@ -105,6 +115,7 @@ async function bootstrap() {
   app.use('/api/webhooks', webhookAdminRoutes);
   app.use('/api/memory', memoryRoutes);
   app.use('/api/users', usersRoutes);
+  app.use('/api/ai-providers', aiProvidersRoutes);
 
   // Optional production static serving
   const __filename = fileURLToPath(import.meta.url);

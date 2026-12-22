@@ -10,6 +10,7 @@
     "worker": "node src/workers/runWorker.js",
     "migrate": "node src/utils/migrate.js",
     "migrate:down": "node src/utils/migrate.js down",
+    "reset-admin": "node src/utils/resetAdmin.js",
     "test": "node --test"
   },
   "dependencies": {

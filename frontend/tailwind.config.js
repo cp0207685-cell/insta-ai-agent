@@ -4,17 +4,17 @@ export default {
   theme: {
     extend: {
       colors: {
-        base: '#0A0F1C',
-        panel: '#121A2B',
-        panel2: '#182235',
-        accent: '#7C5CFC',
+        base: '#000000',
+        panel: '#09090D',
+        panel2: '#111117',
+        accent: '#8B5CF6',
         accent2: '#22C55E',
         warn: '#F59E0B',
         danger: '#EF4444',
       },
       boxShadow: {
-        glow: '0 0 0 1px rgba(124,92,252,0.25), 0 10px 30px rgba(0,0,0,0.35)',
-      }
+        glow: '0 0 0 1px rgba(255,255,255,0.06), 0 18px 40px rgba(0,0,0,0.85)',
+      },
     },
   },
   plugins: [],

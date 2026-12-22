@@ -2,6 +2,7 @@ import express from 'express';
 import { asyncHandler } from '../utils/asyncHandler.js';
 import { requireAdmin } from '../middleware/auth.js';
 import { query } from '../config/db.js';
+import { listProviders, getEnvFallbackSummary } from '../services/aiProviderService.js';
 
 const router = express.Router();
 router.use(requireAdmin);
@@ -32,9 +33,20 @@ router.get('/overview', asyncHandler(async (_req, res) => {
     query(`SELECT * FROM ai_settings WHERE id=1`),
   ]);
 
-  const recentActivity = (await query(
-    `SELECT * FROM activity_logs ORDER BY created_at DESC LIMIT 20`
-  )).rows;
+  const [recentActivity, providerList] = await Promise.all([
+    query(`SELECT * FROM activity_logs ORDER BY created_at DESC LIMIT 20`),
+    listProviders(),
+  ]);
+  const envFallback = getEnvFallbackSummary();
+  const providerSummary = {
+    total: providerList.length,
+    enabled: providerList.filter((p) => p.is_enabled).length,
+    healthy: providerList.filter((p) => p.is_enabled && (p.status === 'ready' || p.status === 'active')).length,
+    cooldown: providerList.filter((p) => p.is_enabled && p.status === 'cooldown').length,
+    invalid: providerList.filter((p) => p.is_enabled && p.status === 'invalid').length,
+    envFallbackConfigured: envFallback.configured,
+    activePrimary: providerList.find((p) => p.is_enabled && (p.status === 'ready' || p.status === 'active')) || null,
+  };
 
   res.json({
     conversations: convos.rows[0],
@@ -42,7 +54,8 @@ router.get('/overview', asyncHandler(async (_req, res) => {
     pendingRequests: pending.rows[0].count,
     jobs: jobs.rows[0],
     aiSettings: ai.rows[0],
-    recentActivity,
+    aiProviders: providerSummary,
+    recentActivity: recentActivity.rows,
   });
 }));
 
