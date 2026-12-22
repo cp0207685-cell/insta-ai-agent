@@ -13,6 +13,7 @@ import {
   getInstagramLoginMe,
   getPageSubscribedApps,
   subscribePageWebhook,
+  debugMetaToken,
 } from '../services/metaService.js';
 import { requireAdmin } from '../middleware/auth.js';
 import { query } from '../config/db.js';
@@ -269,7 +270,7 @@ router.post('/manual-connect', requireAdmin, asyncHandler(async (req, res) => {
   });
 }));
 
-// Admin: verify stored token & Page webhook subscription
+// Admin: verify stored token, inspect scopes/app_id, and subscribe IG/Page webhooks
 router.post('/verify-connection', requireAdmin, asyncHandler(async (req, res) => {
   const account = await getActiveInstagramAccount();
   if (!account) {
@@ -288,18 +289,66 @@ router.post('/verify-connection', requireAdmin, asyncHandler(async (req, res) =>
     tokenError = err.message;
   }
 
+  let tokenInfo = null;
+  try {
+    const dbg = await debugMetaToken(token);
+    if (dbg?.data) {
+      tokenInfo = {
+        app_id: dbg.data.app_id || null,
+        type: dbg.data.type || null,
+        is_valid: dbg.data.is_valid,
+        scopes: dbg.data.scopes || [],
+        expires_at: dbg.data.expires_at ? new Date(dbg.data.expires_at * 1000).toISOString() : null,
+      };
+    }
+  } catch {}
+
+  let pageId = account.page_id || null;
+  let pageToken = token;
+  if (!tokenError && !pageId && apiHost === 'graph.facebook.com') {
+    try {
+      const pages = await getPages(token);
+      const matched = (pages?.data || []).find((p) => String(p.instagram_business_account?.id) === String(account.ig_user_id))
+        || (pages?.data || []).find((p) => p.instagram_business_account?.id);
+      if (matched?.id) {
+        pageId = matched.id;
+        if (matched.access_token) pageToken = matched.access_token;
+        await query('UPDATE instagram_accounts SET page_id=$2, updated_at=NOW() WHERE id=$1', [account.id, pageId]);
+      }
+    } catch {}
+  }
+
+  let igSubscribedApps = null;
+  let igSubscribedNow = false;
+  let igSubError = null;
+  if (!tokenError) {
+    try {
+      const subRes = await getPageSubscribedApps(account.ig_user_id, token, apiHost);
+      igSubscribedApps = subRes?.data || [];
+      const hasThisApp = igSubscribedApps.some((a) => !env.meta.appId || String(a.id) === String(env.meta.appId));
+      if (!hasThisApp || igSubscribedApps.length === 0) {
+        await subscribePageWebhook(account.ig_user_id, token, apiHost);
+        igSubscribedNow = true;
+        const afterRes = await getPageSubscribedApps(account.ig_user_id, token, apiHost);
+        igSubscribedApps = afterRes?.data || [];
+      }
+    } catch (err) {
+      igSubError = err.message;
+    }
+  }
+
   let subscribedApps = null;
   let subscriptionError = null;
   let subscribedNow = false;
-  if (!tokenError && account.page_id && apiHost === 'graph.facebook.com') {
+  if (!tokenError && pageId && apiHost === 'graph.facebook.com') {
     try {
-      const subRes = await getPageSubscribedApps(account.page_id, token);
+      const subRes = await getPageSubscribedApps(pageId, pageToken, 'graph.facebook.com');
       subscribedApps = subRes?.data || [];
       const hasThisApp = subscribedApps.some((a) => String(a.id) === String(env.meta.appId));
       if (!hasThisApp) {
-        await subscribePageWebhook(account.page_id, token);
+        await subscribePageWebhook(pageId, pageToken, 'graph.facebook.com');
         subscribedNow = true;
-        const afterRes = await getPageSubscribedApps(account.page_id, token);
+        const afterRes = await getPageSubscribedApps(pageId, pageToken, 'graph.facebook.com');
         subscribedApps = afterRes?.data || [];
       }
     } catch (err) {
@@ -310,7 +359,11 @@ router.post('/verify-connection', requireAdmin, asyncHandler(async (req, res) =>
   await logActivity('admin', req.admin.id, 'meta_connection_verified', 'instagram_account', account.ig_user_id, {
     tokenValid: !tokenError,
     tokenError,
-    pageId: account.page_id || null,
+    tokenAppId: tokenInfo?.app_id || null,
+    scopes: tokenInfo?.scopes || null,
+    pageId,
+    igSubscribedNow,
+    igSubError,
     subscribedNow,
     subscriptionError,
   }, tokenError ? 'warn' : 'info');
@@ -319,9 +372,13 @@ router.post('/verify-connection', requireAdmin, asyncHandler(async (req, res) =>
     ok: !tokenError,
     tokenValid: !tokenError,
     tokenError,
+    tokenInfo,
     apiHost,
-    pageId: account.page_id || null,
+    pageId,
     igProfile: igProfile ? { id: igProfile.id || igProfile.user_id, username: igProfile.username, name: igProfile.name } : null,
+    igSubscribedApps: igSubscribedApps ? igSubscribedApps.map((a) => ({ id: a.id, name: a.name, subscribed_fields: a.subscribed_fields })) : null,
+    igSubscribedNow,
+    igSubError,
     subscribedApps: subscribedApps ? subscribedApps.map((a) => ({ id: a.id, name: a.name, subscribed_fields: a.subscribed_fields })) : null,
     subscribedNow,
     subscriptionError,

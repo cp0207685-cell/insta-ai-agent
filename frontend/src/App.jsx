@@ -1259,8 +1259,12 @@ function ConnectionsPage({ setNotice, setError }) {
                 {verifyResult && (
                   <div className={`mt-2 p-3 rounded-xl border text-xs space-y-1 ${verifyResult.tokenValid ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-200' : 'bg-red-500/10 border-red-500/30 text-red-200'}`}>
                     <div>Token Check: {verifyResult.tokenValid ? `Valid (@${verifyResult.igProfile?.username || status.connectedAccount.ig_user_id})` : `Invalid — ${verifyResult.tokenError}`}</div>
+                    {verifyResult.tokenInfo && (
+                      <div>Token App: {verifyResult.tokenInfo.app_id || '-'} · Type: {verifyResult.tokenInfo.type || '-'} · Scopes: {(verifyResult.tokenInfo.scopes || []).join(', ') || '-'}</div>
+                    )}
+                    <div>IG Webhook Sub: {verifyResult.igSubError ? `Error — ${verifyResult.igSubError}` : `${(verifyResult.igSubscribedApps || []).length} app(s) subscribed${verifyResult.igSubscribedNow ? ' (activated now)' : ''}`}</div>
                     {verifyResult.pageId && (
-                      <div>Page Webhook Sub: {verifyResult.subscriptionError ? `Error — ${verifyResult.subscriptionError}` : `${(verifyResult.subscribedApps || []).length} app(s) subscribed${verifyResult.subscribedNow ? ' (activated now)' : ''}`}</div>
+                      <div>Page ({verifyResult.pageId}) Sub: {verifyResult.subscriptionError ? `Error — ${verifyResult.subscriptionError}` : `${(verifyResult.subscribedApps || []).length} app(s) subscribed${verifyResult.subscribedNow ? ' (activated now)' : ''}`}</div>
                     )}
                   </div>
                 )}

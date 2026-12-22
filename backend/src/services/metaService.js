@@ -97,22 +97,33 @@ export async function getInstagramLoginMe(accessToken) {
   });
 }
 
-export async function getPageSubscribedApps(pageId, accessToken) {
+export async function getPageSubscribedApps(pageId, accessToken, apiHost = 'graph.facebook.com') {
   return graphRequest(`/${pageId}/subscribed_apps`, {
     method: 'GET',
     accessToken,
-    apiHost: 'graph.facebook.com',
+    apiHost,
   });
 }
 
-export async function subscribePageWebhook(pageId, accessToken) {
+export async function subscribePageWebhook(pageId, accessToken, apiHost = 'graph.facebook.com') {
   return graphRequest(`/${pageId}/subscribed_apps`, {
     method: 'POST',
     accessToken,
-    apiHost: 'graph.facebook.com',
+    apiHost,
     body: {
       subscribed_fields: ['messages', 'messaging_postbacks', 'messaging_optins', 'message_reads'],
     },
+  });
+}
+
+export async function debugMetaToken(inputToken) {
+  if (!env.meta.appId || !env.meta.appSecret || !inputToken) return null;
+  const appToken = `${env.meta.appId}|${env.meta.appSecret}`;
+  return graphRequest('/debug_token', {
+    method: 'GET',
+    params: { input_token: inputToken },
+    accessToken: appToken,
+    apiHost: 'graph.facebook.com',
   });
 }
 
