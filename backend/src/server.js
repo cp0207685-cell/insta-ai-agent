@@ -28,14 +28,27 @@ import usersRoutes from './routes/users.js';
 import aiProvidersRoutes from './routes/aiProviders.js';
 import { requireCsrf } from './middleware/auth.js';
 
+async function initDatabaseWithRetry(maxAttempts = 3) {
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    try {
+      await runMigrations();
+      return await ensureDefaultAdmin();
+    } catch (err) {
+      if (attempt >= maxAttempts) throw err;
+      logger.warn('Cold-start DB init failed, retrying...', { attempt, error: err.message });
+      await new Promise((r) => setTimeout(r, 2500));
+    }
+  }
+  return { created: false };
+}
+
 async function bootstrap() {
   const envCheck = validateEnv();
   if (!envCheck.ok) {
     logger.warn('Missing/unsafe production env values', { missing: envCheck.missing });
   }
 
-  await runMigrations();
-  const seeded = await ensureDefaultAdmin();
+  const seeded = await initDatabaseWithRetry(3);
   if (seeded.created) {
     logger.warn('Default admin created. Change credentials immediately.', { email: seeded.email, password: seeded.password });
   }

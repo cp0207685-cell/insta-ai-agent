@@ -39,7 +39,7 @@ function getRealPool() {
       ssl: shouldUseSsl(env.databaseUrl) ? { rejectUnauthorized: false } : false,
       max: 10,
       idleTimeoutMillis: 30000,
-      connectionTimeoutMillis: 10000,
+      connectionTimeoutMillis: 20000,
     });
     _realPool.on('error', (err) => logger.error('Unexpected PG pool error', { error: err.message }));
   }
