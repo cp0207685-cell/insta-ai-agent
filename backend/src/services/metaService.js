@@ -105,15 +105,26 @@ export async function getPageSubscribedApps(pageId, accessToken, apiHost = 'grap
   });
 }
 
-export async function subscribePageWebhook(pageId, accessToken, apiHost = 'graph.facebook.com') {
-  return graphRequest(`/${pageId}/subscribed_apps`, {
-    method: 'POST',
-    accessToken,
-    apiHost,
-    body: {
-      subscribed_fields: ['messages', 'messaging_postbacks', 'messaging_optins', 'message_reads'],
-    },
-  });
+export async function subscribePageWebhook(targetId, accessToken, apiHost = 'graph.facebook.com', { isInstagramNode = false } = {}) {
+  const fields = isInstagramNode
+    ? ['messages', 'messaging_postbacks', 'messaging_optins', 'messaging_seen']
+    : ['messages', 'messaging_postbacks', 'messaging_optins', 'message_reads'];
+  try {
+    return await graphRequest(`/${targetId}/subscribed_apps`, {
+      method: 'POST',
+      accessToken,
+      apiHost,
+      body: { subscribed_fields: fields },
+    });
+  } catch (err) {
+    // Fallback to minimal required field (`messages`) if an optional field is rejected
+    return graphRequest(`/${targetId}/subscribed_apps`, {
+      method: 'POST',
+      accessToken,
+      apiHost,
+      body: { subscribed_fields: ['messages'] },
+    });
+  }
 }
 
 export async function debugMetaToken(inputToken) {

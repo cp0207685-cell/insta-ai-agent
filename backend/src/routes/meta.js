@@ -253,6 +253,13 @@ router.post('/manual-connect', requireAdmin, asyncHandler(async (req, res) => {
     metadata: { pageName: page?.name || null, profile: igProfile, apiHost, connectedVia: 'manual_token' },
   });
 
+  try {
+    await subscribePageWebhook(ig.id, cleanToken, apiHost, { isInstagramNode: true });
+    if (savedAccount.page_id && apiHost === 'graph.facebook.com') {
+      await subscribePageWebhook(savedAccount.page_id, page?.access_token || cleanToken, 'graph.facebook.com');
+    }
+  } catch {}
+
   await logActivity('admin', req.admin.id, 'meta_account_connected_manual', 'instagram_account', String(ig.id), {
     username: igProfile.username,
     pageId: savedAccount.page_id,
@@ -327,7 +334,7 @@ router.post('/verify-connection', requireAdmin, asyncHandler(async (req, res) =>
       igSubscribedApps = subRes?.data || [];
       const hasThisApp = igSubscribedApps.some((a) => !env.meta.appId || String(a.id) === String(env.meta.appId));
       if (!hasThisApp || igSubscribedApps.length === 0) {
-        await subscribePageWebhook(account.ig_user_id, token, apiHost);
+        await subscribePageWebhook(account.ig_user_id, token, apiHost, { isInstagramNode: true });
         igSubscribedNow = true;
         const afterRes = await getPageSubscribedApps(account.ig_user_id, token, apiHost);
         igSubscribedApps = afterRes?.data || [];
