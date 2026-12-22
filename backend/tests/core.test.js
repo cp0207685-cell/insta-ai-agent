@@ -169,30 +169,43 @@ test('Gemini auto-heals deprecated 404 model and ensures final turn is user', as
   }
 });
 
-test('Vertex Express AQ. key routes to aiplatform express endpoint with x-goog-api-key header', async () => {
-  let captured = null;
+test('Gemini AQ. AI Studio key routes to generativelanguage.googleapis.com/v1beta and Vertex Express routes to aiplatform', async () => {
+  const captured = [];
   const origFetch = globalThis.fetch;
   globalThis.fetch = async (url, init) => {
-    captured = { url: String(url), headers: init.headers };
+    captured.push({ url: String(url), headers: init.headers });
     return new Response(JSON.stringify({
-      candidates: [{ content: { parts: [{ text: 'Vertex Express OK' }] } }],
+      candidates: [{ content: { parts: [{ text: 'Google OK' }] } }],
     }), { status: 200, headers: { 'Content-Type': 'application/json' } });
   };
 
   try {
-    const out = await invokeProviderCompletion(
+    const g = await invokeProviderCompletion(
       {
         provider: 'gemini',
         protocol: 'gemini',
-        apiKey: 'AQ.TestVertexKey',
+        apiKey: 'AQ.TestAIStudioKey',
         base_url: 'https://generativelanguage.googleapis.com/v1beta/openai/',
+        model: 'gemini-3.5-flash-lite',
+      },
+      { system: 'Sys', messages: [{ role: 'user', content: 'Hi' }] }
+    );
+    assert.equal(g.text, 'Google OK');
+    assert.ok(captured[0].url.startsWith('https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent'));
+
+    const v = await invokeProviderCompletion(
+      {
+        provider: 'vertex_express',
+        protocol: 'gemini',
+        apiKey: 'AQ.TestVertexKey',
+        base_url: 'https://aiplatform.googleapis.com/v1/publishers/google',
         model: 'gemini-2.5-flash',
       },
       { system: 'Sys', messages: [{ role: 'user', content: 'Hi' }] }
     );
-    assert.equal(out.text, 'Vertex Express OK');
-    assert.equal(captured.url, 'https://aiplatform.googleapis.com/v1/publishers/google/models/gemini-2.5-flash:generateContent');
-    assert.equal(captured.headers['x-goog-api-key'], 'AQ.TestVertexKey');
+    assert.equal(v.text, 'Google OK');
+    assert.equal(captured[1].url, 'https://aiplatform.googleapis.com/v1/publishers/google/models/gemini-2.5-flash:generateContent');
+    assert.equal(captured[1].headers['x-goog-api-key'], 'AQ.TestVertexKey');
   } finally {
     globalThis.fetch = origFetch;
   }

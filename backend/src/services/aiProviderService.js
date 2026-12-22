@@ -11,9 +11,9 @@ export const PROVIDER_CATALOG = [
     protocol: 'gemini',
     defaultBaseUrl: 'https://generativelanguage.googleapis.com/v1beta',
     defaultModel: 'gemini-3.5-flash-lite',
-    suggestedModels: ['gemini-3.5-flash-lite', 'gemini-3.5-flash', 'gemini-2.5-flash-lite', 'gemini-2.5-flash', 'gemini-2.5-pro'],
+    suggestedModels: ['gemini-3.5-flash-lite', 'gemini-3.8-flash', 'gemini-3-flash-preview', 'gemini-3.1-flash-lite-preview', 'gemini-2.5-flash'],
     requiresBaseUrl: false,
-    keyPlaceholder: 'AIzaSy...',
+    keyPlaceholder: 'AIzaSy... or AQ....',
   },
   {
     id: 'vertex_express',
@@ -217,8 +217,8 @@ function detectEnvProvider() {
   if (!key) return null;
   const base = String(env.openai.baseURL || '').trim();
   let provider = 'openai';
-  if (key.startsWith('AQ.') || base.includes('aiplatform.googleapis.com')) provider = 'vertex_express';
-  else if (base.includes('generativelanguage.googleapis.com') || key.startsWith('AIza')) provider = 'gemini';
+  if (base.includes('aiplatform.googleapis.com')) provider = 'vertex_express';
+  else if (base.includes('generativelanguage.googleapis.com') || key.startsWith('AIza') || key.startsWith('AQ.')) provider = 'gemini';
   else if (base.includes('groq.com') || key.startsWith('gsk_')) provider = 'groq';
   else if (base.includes('anthropic.com') || key.startsWith('sk-ant-')) provider = 'anthropic';
   else if (base.includes('openrouter.ai') || key.startsWith('sk-or-')) provider = 'openrouter';
@@ -517,8 +517,8 @@ function mergeConsecutiveMessages(messages) {
   return merged;
 }
 
-function normalizeGeminiBaseUrl({ apiKey, baseUrl, provider }) {
-  const isVertex = provider === 'vertex_express' || String(apiKey || '').startsWith('AQ.') || String(baseUrl || '').includes('aiplatform.googleapis.com');
+function normalizeGeminiBaseUrl({ baseUrl, provider }) {
+  const isVertex = provider === 'vertex_express' || String(baseUrl || '').includes('aiplatform.googleapis.com');
   if (isVertex) {
     return {
       isVertex: true,
@@ -614,7 +614,7 @@ async function sendGeminiRequest({ cleanBase, isVertex, apiKey, modelName, syste
 
 async function callGemini({ provider, apiKey, baseUrl, model, system, messages, temperature, maxTokens }) {
   let modelName = String(model || 'gemini-3.5-flash-lite').replace(/^models\//, '');
-  const { isVertex, base: cleanBase } = normalizeGeminiBaseUrl({ apiKey, baseUrl, provider });
+  const { isVertex, base: cleanBase } = normalizeGeminiBaseUrl({ baseUrl, provider });
 
   const merged = mergeConsecutiveMessages(messages);
   if (merged.length === 0) {
